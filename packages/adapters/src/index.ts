@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { AgentEvent, CliName, RoleConfig } from "@nexus/protocol";
 import { codex } from "./codex.ts";
+import { qwen } from "./qwen.ts";
 
 export interface RunRequest {
   cwd: string;
@@ -96,11 +97,16 @@ export const opencode: AgentAdapter = {
   },
 };
 
-export { codex };
-export const adapters: Record<CliName, AgentAdapter> = { claude, opencode, codex };
+export { codex, qwen };
+export const adapters: Record<CliName, AgentAdapter> = { claude, opencode, codex, qwen };
 
 const ENV_ALLOW = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|LC_.*|XDG_.*|SystemRoot|APPDATA|LOCALAPPDATA|USERPROFILE)$/i;
-const ENV_PER_CLI: Record<CliName, RegExp> = { claude: /^(ANTHROPIC_|CLAUDE_CONFIG_DIR)/, opencode: /^OPENCODE_/, codex: /^(OPENAI_|CODEX_)/ };
+const ENV_PER_CLI: Record<CliName, RegExp> = {
+  claude: /^(ANTHROPIC_|CLAUDE_CONFIG_DIR)/,
+  opencode: /^OPENCODE_/,
+  codex: /^(OPENAI_|CODEX_)/,
+  qwen: /^(QWEN_|DASHSCOPE_|OPENROUTER_|OPENAI_|EXO_)/,
+};
 
 export function childEnv(cli: CliName, source = process.env): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(source).filter(([k]) => ENV_ALLOW.test(k) || ENV_PER_CLI[cli].test(k)));
