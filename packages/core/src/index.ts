@@ -37,6 +37,14 @@ export interface RunReport {
   error?: string;
 }
 
+/** The one shared memory: everything earlier agents finished, pasted into the next prompt. */
+function sharedMemory(store: Store): string {
+  const rows = store.recentMemory();
+  if (!rows.length) return "";
+  return "SHARED MEMORY — work other agents already finished or failed at (context for this task; do not redo):\n"
+    + rows.map((m) => `- [${m.author}/${m.taskId}] ${m.content}`).join("\n");
+}
+
 function semaphore(size: number) {
   const queue: (() => void)[] = [];
   let free = size;
@@ -59,6 +67,7 @@ export async function runPlan(options: RunOptions): Promise<RunReport> {
   const logs = join(options.logDir, runId);
   mkdirSync(logs, { recursive: true });
   store.createRun(runId, root, base, options.goal, plan.tasks);
+  store.addMemory(runId, "*", "nexus", `goal: ${options.goal}`);
 
   const tasks: Record<string, TaskStatus> = {};
   const set = (id: string, status: TaskStatus, detail?: string) => {
@@ -101,7 +110,7 @@ export async function runPlan(options: RunOptions): Promise<RunReport> {
         role,
         signal,
         timeoutMs: config.taskTimeoutMs,
-        prompt: [role.instructions, task.prompt,
+        prompt: [role.instructions, task.prompt, sharedMemory(store),
           `Only create or edit files matching: ${task.paths.join(", ")}. Work inside the current directory. Do not commit.`,
         ].filter(Boolean).join("\n\n"),
         onEvent: (event, raw) => {
@@ -119,13 +128,17 @@ export async function runPlan(options: RunOptions): Promise<RunReport> {
         options.onStatus?.(task.id, "RUNNING", `fallback to ${role.cli}`);
         result = await attempt(); // same worktree, so partial edits survive
       }
-      if (!result.ok) return set(task.id, "FAILED", result.error);
+      const fail = (message: string) => {
+        store.addMemory(runId, task.id, role.cli, `${task.title} FAILED: ${message}`);
+        return set(task.id, "FAILED", message);
+      };
+      if (!result.ok) return fail(result.error ?? "agent failed");
 
       const changed = await commitAll(path, from, `nexus(${task.id}): ${task.title}`);
       const rolePaths = config.roles[task.role]!.paths;
       const outside = changed.filter((f) => !matchesAny(task.paths, f) || (rolePaths && !matchesAny(rolePaths, f)));
-      if (outside.length) return set(task.id, "FAILED", `boundary violation: ${outside.join(", ")}`);
-      if (!changed.length) return set(task.id, "FAILED", "agent changed no files");
+      if (outside.length) return fail(`boundary violation: ${outside.join(", ")}`);
+      if (!changed.length) return fail("agent changed no files");
 
       await locked(async () => {
         try {
@@ -136,9 +149,12 @@ export async function runPlan(options: RunOptions): Promise<RunReport> {
         }
         await removeWorktree(root, path, branch);
       });
+      store.addMemory(runId, task.id, role.cli, `${task.title}: changed ${changed.slice(0, 12).join(", ")}${changed.length > 12 ? ` (+${changed.length - 12} more)` : ""}`);
       set(task.id, "DONE");
     } catch (error) {
-      set(task.id, "FAILED", (error as Error).message);
+      const message = (error as Error).message;
+      store.addMemory(runId, task.id, role.cli, `${task.title} FAILED: ${message}`);
+      set(task.id, "FAILED", message);
     } finally {
       releaseGlobal();
       releaseCli();
