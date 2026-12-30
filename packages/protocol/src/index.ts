@@ -20,8 +20,19 @@ export type TaskSpec = z.infer<typeof TaskSpec>;
 export const Plan = z.object({ tasks: z.array(TaskSpec).min(1) });
 export type Plan = z.infer<typeof Plan>;
 
+/** Only credential destinations are mappable. Arbitrary process settings stay out of role configs. */
+export const credentialNames: Record<CliName, readonly string[]> = {
+  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+  codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+  agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  opencode: ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "OPENCODE_API_KEY"],
+  qwen: ["DASHSCOPE_API_KEY", "OPENAI_API_KEY", "QWEN_API_KEY", "OPENROUTER_API_KEY"],
+  kimi: ["KIMI_API_KEY", "MOONSHOT_API_KEY"],
+};
+
 export const RoleConfig = z.object({
   cli: CliName,
+  env: z.record(z.string(), z.string().regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "use env:VARIABLE_NAME")).optional(),
   model: z.string().optional(),
   instructions: z.string().optional(),
   paths: z.array(Glob).min(1).optional(),
@@ -31,7 +42,9 @@ export const RoleConfig = z.object({
   // Spec §4: for agents with native ACP prefer @agentclientprotocol/sdk over
   // stdout scraping, so roles can opt into the ACP transport per task.
   transport: z.enum(["headless", "acp"]).optional(),
-}).refine((r) => r.transport !== "acp" || ["opencode", "kimi", "qwen"].includes(r.cli),
+}).refine((r) => Object.keys(r.env ?? {}).every((name) => credentialNames[r.cli].includes(name)),
+  "unsupported credential name for this agent")
+  .refine((r) => r.transport !== "acp" || ["opencode", "kimi", "qwen"].includes(r.cli),
   "ACP requires opencode, kimi or qwen");
 export type RoleConfig = z.infer<typeof RoleConfig>;
 
