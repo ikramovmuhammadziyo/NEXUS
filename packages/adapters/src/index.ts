@@ -98,6 +98,8 @@ export const opencode: AgentAdapter = {
 };
 
 export { codex, qwen };
+export { LLAMA_ENDPOINT, llamaReady, probeHealth, probeLlama, probeModels, probeProps } from "./llama.ts";
+export type { LlamaHealth, LlamaProps, LlamaStatus } from "./llama.ts";
 export const adapters: Record<CliName, AgentAdapter> = { claude, opencode, codex, qwen };
 
 const ENV_ALLOW = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|LC_.*|XDG_.*|SystemRoot|APPDATA|LOCALAPPDATA|USERPROFILE)$/i;

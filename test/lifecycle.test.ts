@@ -117,7 +117,7 @@ test("a rate-limited task falls back to the configured local CLI and still merge
 
   const report = await run([{ id: "a", prompt: "mkdir a && echo hi > a/f" }],
     Config.parse({ fallback: { cli: "opencode", autoApprove: true } }),
-    { adapters: { claude: counting, opencode: worker }, onStatus: (_id, s, d) => statuses.push(`${s}:${d ?? ""}`) });
+    { adapters: { claude: counting, opencode: worker }, llamaReady: async () => true, onStatus: (_id, s, d) => statuses.push(`${s}:${d ?? ""}`) });
 
   expect(report.error).toBeUndefined();
   expect(report.tasks.a).toBe("DONE");

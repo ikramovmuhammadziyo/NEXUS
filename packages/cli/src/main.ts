@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { checkPlan, openRepo, planGoal, runPlan } from "@nexus/core";
+import { probeHealth } from "@nexus/adapters";
 import { Config, type Plan } from "@nexus/protocol";
 import { Store } from "@nexus/storage";
 
@@ -37,6 +38,11 @@ async function main() {
         process.exitCode = 1;
       }
     }
+    // Optional component: the local fallback endpoint. Reported, but not a failure.
+    const llama = await probeHealth();
+    console.log(llama.ok
+      ? `[ok]      llama-server ${llama.status} (${llama.latencyMs} ms)`
+      : `[warn]    llama-server ${llama.status}: local fallback unavailable${llama.error ? ` (${llama.error})` : ""}`);
     return;
   }
 

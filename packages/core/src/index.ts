@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { adapters as realAdapters, runAgent, type AgentAdapter } from "@nexus/adapters";
+import { adapters as realAdapters, llamaReady as llamaIsReady, runAgent, type AgentAdapter } from "@nexus/adapters";
 import type { AgentEvent, CliName, Config, Plan, TaskSpec, TaskStatus } from "@nexus/protocol";
 import type { Store } from "@nexus/storage";
 import { addWorktree, commitAll, git, gitNoHooks, openRepo, removeWorktree } from "./git.ts";
@@ -25,6 +25,8 @@ export interface RunOptions {
   merge: boolean;
   signal?: AbortSignal;
   adapters?: Partial<Record<CliName, AgentAdapter>>;
+  /** Fallback gate: is the local llama-server ready? Defaults to GET /health on NEXUS_LLAMA_ENDPOINT. */
+  llamaReady?: () => Promise<boolean>;
   onStatus?: (taskId: string, status: TaskStatus, detail?: string) => void;
   onEvent?: (taskId: string, event: AgentEvent) => void;
 }
@@ -122,11 +124,17 @@ export async function runPlan(options: RunOptions): Promise<RunReport> {
 
       let result = await attempt();
       if (result.rateLimited && config.fallback && config.fallback.cli !== role.cli) {
-        releaseCli();
-        role = { ...config.fallback, paths: role.paths, instructions: role.instructions };
-        releaseCli = await slot(role.cli)();
-        options.onStatus?.(task.id, "RUNNING", `fallback to ${role.cli}`);
-        result = await attempt(); // same worktree, so partial edits survive
+        // Spec: check llama-server GET /health before swapping to the local CLI —
+        // a dead endpoint would just fail the retry and burn the semaphore.
+        if (await (options.llamaReady ?? llamaIsReady)()) {
+          releaseCli();
+          role = { ...config.fallback, paths: role.paths, instructions: role.instructions };
+          releaseCli = await slot(role.cli)();
+          options.onStatus?.(task.id, "RUNNING", `fallback to ${role.cli}`);
+          result = await attempt(); // same worktree, so partial edits survive
+        } else {
+          result = { ...result, error: `${result.error ?? "rate limited"} (llama-server unreachable: fallback skipped)` };
+        }
       }
       const fail = (message: string) => {
         store.addMemory(runId, task.id, role.cli, `${task.title} FAILED: ${message}`);
