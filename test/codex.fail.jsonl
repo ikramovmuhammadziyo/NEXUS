@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a2c872-febf-7243-94ff-80207fbd382b"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `this-model-does-not-exist` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type":"turn.started"}
+{"type":"error","message":"The 'this-model-does-not-exist' model is not supported when using Codex with a ChatGPT account."}
+{"type":"turn.failed","error":{"message":"The 'this-model-does-not-exist' model is not supported when using Codex with a ChatGPT account."}}

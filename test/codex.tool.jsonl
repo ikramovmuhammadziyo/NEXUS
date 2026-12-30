@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a2c872-febf-77e0-9c9b-48a1c50bcf35"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll create the file and check its contents."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"printf 'hi\\\\n' > hello.txt && cat hello.txt\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"printf 'hi\\\\n' > hello.txt && cat hello.txt\"","aggregated_output":"hi\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Created [hello.txt](/private/var/folders/qp/lg7v_b611nngsmdb9nrkqzsw0000gn/T/opencode/hello.txt) containing `hi`."}}
+{"type":"turn.completed","usage":{"input_tokens":44316,"cached_input_tokens":30290,"cache_write_input_tokens":0,"output_tokens":135,"reasoning_output_tokens":0}}

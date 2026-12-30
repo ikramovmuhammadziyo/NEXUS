@@ -24,7 +24,7 @@ export interface RunOptions {
   logDir: string;
   merge: boolean;
   signal?: AbortSignal;
-  adapters?: Record<CliName, AgentAdapter>;
+  adapters?: Partial<Record<CliName, AgentAdapter>>;
   onStatus?: (taskId: string, status: TaskStatus, detail?: string) => void;
   onEvent?: (taskId: string, event: AgentEvent) => void;
 }
@@ -49,7 +49,7 @@ function semaphore(size: number) {
 
 export async function runPlan(options: RunOptions): Promise<RunReport> {
   const { plan, config, store, signal } = options;
-  const adapters = options.adapters ?? realAdapters;
+  const adapters = { ...realAdapters, ...options.adapters };
   for (const t of plan.tasks) if (!config.roles[t.role]) throw new Error(`task ${t.id}: unknown role ${t.role}`);
 
   const { root, branch: base } = await openRepo(options.repo);
