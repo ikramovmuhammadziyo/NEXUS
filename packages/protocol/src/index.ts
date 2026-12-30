@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const CliName = z.enum(["claude", "opencode"]);
+export const CliName = z.enum(["claude", "opencode", "codex"]);
 export type CliName = z.infer<typeof CliName>;
 
 export const TaskSpec = z.object({
