@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentEvent, TaskSpec, TaskStatus } from "@nexus/protocol";
+import type { AgentEvent, PermissionDecision, PermissionRequest, TaskSpec, TaskStatus } from "@nexus/protocol";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, repo_root TEXT, base_branch TEXT, goal TEXT, status TEXT, created_at INTEGER, finished_at INTEGER);
@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS usage_events (id INTEGER PRIMARY KEY, ts_ms INTEGER, 
 CREATE INDEX IF NOT EXISTS usage_ts ON usage_events (ts_ms);
 CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, run_id TEXT, task_id TEXT, author TEXT, content TEXT);
 CREATE INDEX IF NOT EXISTS memory_ts ON memory (ts_ms);
+CREATE TABLE IF NOT EXISTS permission_requests (req_id TEXT PRIMARY KEY, run_id TEXT, task_id TEXT, tool_name TEXT, command_or_path TEXT, decision TEXT, decided_at INTEGER);
+CREATE INDEX IF NOT EXISTS permission_run ON permission_requests (run_id);
 `;
 
 /** One row of the single shared memory every agent reads and writes. */
@@ -78,5 +80,27 @@ export class Store {
       "SELECT ts_ms, run_id, task_id, author, content FROM memory ORDER BY id DESC LIMIT ?",
     ).all(limit) as Array<{ ts_ms: number; run_id: string; task_id: string; author: string; content: string }>;
     return rows.reverse().map((r) => ({ tsMs: r.ts_ms, runId: r.run_id, taskId: r.task_id, author: r.author, content: r.content }));
+  }
+
+  /** Audit trail: a cooperative permission request arrives as PENDING (spec §2.3). */
+  recordPermission(runId: string, taskId: string, request: PermissionRequest) {
+    this.db.prepare("INSERT OR REPLACE INTO permission_requests VALUES (?,?,?,?,?, 'PENDING', NULL)")
+      .run(request.reqId, runId, taskId, request.toolName, request.commandOrPath.slice(0, 500));
+  }
+
+  /** Closes the audit row with the operator's decision and timestamp. */
+  decidePermission(reqId: string, decision: PermissionDecision) {
+    this.db.prepare("UPDATE permission_requests SET decision=?, decided_at=? WHERE req_id=?")
+      .run(decision, Date.now(), reqId);
+  }
+
+  permissionRequests(runId: string): Array<PermissionRequest & { taskId: string; decision: PermissionDecision; decidedAt: number | null }> {
+    const rows = this.db.prepare(
+      "SELECT req_id, task_id, tool_name, command_or_path, decision, decided_at FROM permission_requests WHERE run_id=? ORDER BY rowid",
+    ).all(runId) as Array<{ req_id: string; task_id: string; tool_name: string; command_or_path: string; decision: string; decided_at: number | null }>;
+    return rows.map((r) => ({
+      reqId: r.req_id, taskId: r.task_id, toolName: r.tool_name, commandOrPath: r.command_or_path,
+      options: [], decision: r.decision as PermissionDecision, decidedAt: r.decided_at,
+    }));
   }
 }
