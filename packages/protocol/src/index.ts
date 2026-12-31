@@ -33,20 +33,45 @@ export const credentialNames: Record<CliName, readonly string[]> = {
 export const RoleConfig = z.object({
   cli: CliName,
   env: z.record(z.string(), z.string().regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "use env:VARIABLE_NAME")).optional(),
-  model: z.string().optional(),
+  model: z.string().max(512).regex(/^[^\x00-\x1f\x7f]*$/, "invalid model ID").optional(),
+  // Reasoning effort, in the CLI's own words (claude --effort, codex model_reasoning_effort, opencode variant).
+  effort: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/, "invalid effort or model variant").optional(),
   instructions: z.string().optional(),
   paths: z.array(Glob).min(1).optional(),
   allowedTools: z.array(z.string()).optional(), // claude only
   autoApprove: z.boolean().optional(),
   readOnly: z.boolean().optional(),
+  // qwen only (spec 2.4): --max-session-turns and --max-tool-calls.
+  maxTurns: z.number().int().positive().optional(),
+  maxToolCalls: z.number().int().positive().optional(),
   // Spec §4: for agents with native ACP prefer @agentclientprotocol/sdk over
   // stdout scraping, so roles can opt into the ACP transport per task.
   transport: z.enum(["headless", "acp"]).optional(),
 }).refine((r) => Object.keys(r.env ?? {}).every((name) => credentialNames[r.cli].includes(name)),
   "unsupported credential name for this agent")
-  .refine((r) => r.transport !== "acp" || ["opencode", "kimi", "qwen"].includes(r.cli),
-  "ACP requires opencode, kimi or qwen");
+  .refine((r) => !r.effort || r.cli === "opencode" || /^[a-z]{1,20}$/.test(r.effort),
+  "invalid effort for this agent")
+  .refine((r) => r.transport !== "acp" || ["agy", "opencode", "kimi", "qwen"].includes(r.cli),
+  "ACP requires agy, opencode, kimi or qwen");
 export type RoleConfig = z.infer<typeof RoleConfig>;
+
+/** Also a TOML bare key and a tool-name prefix, which every CLI accepts. */
+export const ServerName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "use letters, digits, _ or -");
+/** A server added to NEXUS itself. Secrets stay references, as in role configs. */
+export const McpEntry = z.object({
+  command: z.string().min(1).optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string().regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "use env:VARIABLE_NAME")).optional(),
+  url: z.url({ protocol: /^https?$/ }).refine((value) => {
+    const url = URL.parse(value);
+    return !!url && !url.username && !url.password && !url.hash &&
+      ![...url.searchParams.keys()].some((key) => /(?:api[-_]?key|token|secret|password|authorization|signature|^key$)/i.test(key));
+  }, "keep credentials out of the server URL").optional(),
+}).refine((s) => !s.command !== !s.url, "give either a command or a URL");
+export type McpEntry = z.infer<typeof McpEntry>;
+
+export const Mode = z.enum(["plan", "accept", "auto"]);
+export type Mode = z.infer<typeof Mode>;
 
 const Parallel = z.number().int().positive();
 const Budget = z.object({ tokens: z.number().int().positive().optional(), usd: z.number().positive().optional() });
@@ -62,6 +87,17 @@ export const Config = z.object({
     reviewer: { cli: "claude", readOnly: true },
   }),
   fallback: RoleConfig.optional(),
+  // Another agent takes over when one runs out of limit, before the local fallback.
+  handover: z.boolean().default(true),
+  // Set by the workspace for each run (Shift+Tab); "auto" also loosens the agents' own approvals.
+  mode: Mode.default("plan"),
+  // Context size in tokens at which agents summarise, or "off". Absent: each CLI's own setting.
+  autoCompact: z.union([z.literal("off"), z.number().int().min(100_000).max(2_000_000)]).optional(),
+  mcp: z.object({ servers: z.record(ServerName, McpEntry).default({}), shared: z.array(ServerName).default([]) })
+    .default({ servers: {}, shared: [] }),
+  // Names of skills given to agents that do not have them.
+  skills: z.array(z.string().min(1).max(128)).default([]),
+  plugins: z.array(z.string().min(1).max(128)).default([]),
   llamaEndpoint: z.url({ protocol: /^https?$/ }).refine((s) => {
     const url = new URL(s);
     return !url.username && !url.password && !url.search && !url.hash;
@@ -77,12 +113,21 @@ export const Config = z.object({
   maxWorkers: z.number().int().positive().default(4),
   taskTimeoutMs: z.number().int().positive().max(2_147_483_647).default(600_000),
   bootstrapCommand: z.string().optional(),
+  // Spec 2.4: git worktrees lack ignored files. Paths relative to the repository; `*` in the last part.
+  bootstrapCopy: z.array(Glob).default([]),
+  bootstrapLink: z.array(Glob).default([]),
   testCommand: z.string().optional(),
   // Spec §4: configurable auto-allow rules for safe reads inside the
   // cooperative PermissionBroker (tool names or ACP tool kinds).
   permissions: z.object({ autoAllowTools: z.array(z.string()).default([]) }).optional(),
+  theme: z.enum(["dark", "light", "mono"]).default("dark"),
+  statusline: z.array(z.enum(["agents", "worktrees", "slots", "memory", "cpu", "usage"])).optional(),
+  // The operator's own Ctrl+letter shortcuts for / commands. Ctrl+C and Ctrl+D keep their meaning.
+  keys: z.record(z.string().regex(/^ctrl\+[bfgklnopqrtvxyz]$/, "use ctrl+ one of b f g k l n o p q r t v x y z"), z.string().startsWith("/")).default({}),
 });
 export type Config = z.infer<typeof Config>;
+
+export interface PlanStep { id: string; title?: string; status: "pending" | "in_progress" | "completed" | "deleted" }
 
 export type AgentEvent =
   | { type: "init"; sessionId?: string }
@@ -92,6 +137,8 @@ export type AgentEvent =
   | { type: "thinking"; text: string }
   | { type: "tool"; name: string }
   | { type: "permission_request"; reqId: string; toolName: string; commandOrPath: string }
+  /** The agent's own todo list. `replace` sends the whole list, otherwise only the changed steps. */
+  | { type: "plan"; replace?: boolean; steps: PlanStep[] }
   | { type: "usage"; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd?: number }
   | { type: "quota"; window: string; utilization: number; resetsAt: number }
   | { type: "done"; text?: string }
@@ -127,11 +174,15 @@ export interface PermissionRequest {
 
 export type PermissionAnswer = Exclude<PermissionDecision, "PENDING">;
 export type RunStatus = "RUNNING" | "READY" | "MERGED" | "FAILED" | "CANCELLED" | "REVIEWING";
-export interface FileStat { path: string; added: number; removed: number; binary?: boolean }
+/** `note` is the agent's own one-line description of the change. */
+export interface FileStat { path: string; added: number; removed: number; binary?: boolean; note?: string }
 export interface TaskRecord extends TaskSpec {
   status: TaskStatus;
   cli: CliName;
   model?: string;
+  effort?: string;
+  /** The agent this one took over from after it ran out of limit. */
+  replaced?: { cli: CliName; model?: string; effort?: string };
   branch?: string;
   worktree?: string;
   from?: string;
@@ -142,6 +193,8 @@ export interface TaskRecord extends TaskSpec {
   startedAt?: number;
   updatedAt: number;
   files: FileStat[];
+  /** The operator accepted a diff that left the task's paths. */
+  approved?: boolean;
   input: number;
   output: number;
   cost?: number;
@@ -162,6 +215,8 @@ export interface RunRecord {
   tasks: TaskRecord[];
   error?: string;
   tests: "unconfigured" | "pending" | "passed" | "failed";
+  /** Passed/total read from the test command's output, when it prints one. */
+  testSummary?: string;
   config: Config;
 }
 export interface PendingPermission extends PermissionRequest {

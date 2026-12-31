@@ -1,0 +1,227 @@
+import { labels } from "@nexus/adapters";
+import { isQuarantined } from "@nexus/core";
+import { bg, box, clean, CURSOR, fg, fit, frame, overlay, pad, plain, rule, setTheme, sides, spaces, strong, viewport, visibleWidth, wrap, wrapWords, type Frame } from "./cells.ts";
+import { agents, help, home, onboarding } from "./home.ts";
+import { usage, memory } from "./ledger.ts";
+import { dag } from "./plan.ts";
+import { limitsPanel, modelPanel, quickRouting, rolePanel } from "./settings.ts";
+import { active, agentIds, choices, slashMatches, type Editor, type Screen, type Workspace } from "./state.ts";
+import { accountsPanel, pagePanel, runsPanel } from "./everyday.ts";
+import { asidePanel, mcpPanel, modeTag, pluginsPanel, skillsPanel } from "./tools.ts";
+import { dashboard, logs, merge } from "./workers.ts";
+import { action, controls, dot, endFit, heading, money, selected, shortPath, usagePill } from "./widgets.ts";
+
+const views: Record<Screen, (ui: Workspace, w: number, h: number) => string[]> = {
+  home, onboarding, models: modelPanel, roles: rolePanel, limits: limitsPanel, status: dashboard, logs, merge, plan: dag, agents, help, usage, memory,
+  mcp: mcpPanel, skills: skillsPanel, plugins: pluginsPanel, btw: asidePanel,
+  accounts: accountsPanel, runs: runsPanel, page: pagePanel,
+};
+
+function header(ui: Workspace, w: number) {
+  const setup = ui.screen === "onboarding";
+  const settings = ui.screen === "roles" || ui.screen === "limits";
+  const run = ui.engine.run;
+  const label = setup ? "First-Run Onboarding" : settings ? "Configuration Dashboard" : "Multi-Agent Orchestrator";
+  const left = [heading("NEXUS CLI v1.0"), ...(w > 104 ? [fg("muted", label)] : []),
+    setup ? "System Scan" : fg("muted", "Workspace: ") + shortPath(ui.root)].join(dot);
+  const planner = (ui.screen === "plan" ? ui.routing : ["status", "logs", "merge"].includes(ui.screen) ? run?.config : undefined)?.planner ?? ui.config.planner;
+  const mode = setup ? "Auto-Discovery Mode" : settings ? (ui.screen === "limits" ? "Concurrency & Isolation" : "Role & Agent Mapping") :
+    ui.screen === "home" ? "Swarm: " + (ui.engine.busy ? "Active" : "Idle") :
+    ui.screen === "agents" ? "/agents Status & Local Models" : ui.screen === "models" ? "/model" :
+    ["mcp", "skills", "plugins", "btw"].includes(ui.screen) ? "/" + ui.screen : ui.screen === "accounts" ? "/login" : ui.screen === "runs" ? "/resume" :
+    ui.screen === "page" ? ui.page?.title.split(" ")[0] ?? "" : ui.screen === "logs" ? "Live Stream: /logs " + (run?.tasks[ui.worker]?.id ?? "—") :
+    ui.screen === "plan" ? "Mode: DAG Decomposition" : ui.screen === "merge" ? "Mode: Merge Review" :
+    "Planner: " + (planner.model ?? labels[planner.cli]);
+  const right = fg("teal", "[ " + clean(mode) + " ]");
+  const extra = setup ? fg("amber", ui.config.enabledAgents ? "[ Reviewing agents ]" : "[ No config found → Initializing ]") :
+    settings ? "" : fg("green", "[ Isolation: Git Worktrees" + (ui.engine.busy ? " (" + ui.worktrees + ")" : " Active") + " ]");
+  const branch = !setup && w > 170 && ui.branch ? fg("muted", "[ Branch: " + clean(ui.branch) + " ]  ") : "";
+  const all = right + (extra ? "  " + branch + extra : "");
+  const short = !setup && !settings ? right + fg("green", "  [ Git Worktrees ]") : right;
+  const pill = ui.screen === "plan" || ui.screen === "merge" ? fg("teal", "[ Planner: " + clean(planner.model ?? labels[planner.cli]) + " ]  ") : "";
+  const room = (s: string) => visibleWidth(left + s) + 2 <= w;
+  const fitted = pill ? [pill + all, pill + short] : [];
+  return sides(left, [...fitted, all].find(room) ?? (visibleWidth(left + short) < w ? short : right), w);
+}
+
+function hints(ui: Workspace, w: number) {
+  switch (ui.screen) {
+    case "home": return "";
+    case "onboarding": return fg("teal", "[L] /login") + fg("muted", " · Initial Setup · Configuration: " + shortPath(ui.configPath));
+    case "roles": return w > 110 ? "[↑/↓] Role   [←/→] Field   [Enter] Change   [A] Add Role   [X] Remove   [L] Limits   [Ctrl+S] Save   [Esc] Back" :
+      "↑↓ Role · ←→ Field · Enter Change · A Add · X Remove · Ctrl+S Save";
+    case "models": return w > 112 ? "[↑/↓] Role  [←/→] Agent/Model/Effort  [Enter] Choose  [S] Same for agent  [A] Add  [R] Reload  [Esc] Back" :
+      "↑↓ Role · ←→ Field · Enter Choose · S All · A Add · Esc Back";
+    case "limits": return w > 100 ? "[↑/↓] Navigate   [←/→] Adjust   [Space] Toggle   [Enter] Edit   [B] Budget   [Ctrl+S] Save   [Esc] Back" :
+      "↑↓ Select · ←→ Adjust · Space Toggle · Enter Edit · B Budget · Ctrl+S Save";
+    case "plan": return "↑/↓ Answer  ·  ←/→ Task  ·  Enter confirms";
+    case "mcp": return "↑↓ Server · Space Share · A Add · X Remove · R Rescan · Esc Back";
+    case "skills": return "↑↓ Skill · Space Share · Tab Filter · type to search · Esc Back";
+    case "plugins": return "↑↓ Plugin · Space Share · Tab Filter · type to search · Esc Back";
+    case "btw": return "↑↓ Scroll · Esc Close";
+    case "accounts": return "↑↓ Agent · Space Toggle · R Refresh · Esc Back";
+    case "runs": return "↑↓ Run · Enter Open · R Rename · A Archive · D Delete · H Archived · Esc Back";
+    case "page": return ui.page?.hint ?? "↑↓ Scroll · /copy Copy · Esc Back";
+    case "status": return ui.engine.busy || !ui.engine.run ? "↑↓ Worker · L Logs · K Stop worker · Space Fold · S Routing · Esc Back" :
+      "Enter Review & merge · ↑↓ Worker · L Logs · Space Fold · S Routing · Esc Back";
+    case "agents": return "↑↓ Agent · R Rescan · M Models · D Doctor · Space Toggle · P Prune · Esc Back";
+    case "memory": return "[↑/↓] Browse   [A] Add a shared note   [R] Refresh   [Esc] Back";
+    case "usage": return "[Tab] Tokens / USD   [R] Refresh   [E] Export   [B] Budgets   [Esc] Back";
+    case "logs": return "Tab Worker · D Full diff · L Raw · / Search · ↑↓ Scroll · End Live · Esc Back";
+    case "merge": {
+      if (ui.diffOnly) return "↑↓ Scroll  ·  PgUp / PgDn  ·  Esc Close diff";
+      const run = ui.engine.run;
+      const retry = run?.tasks.some((t) => t.status !== "DONE");
+      return controls(run?.status === "READY" ? bg("positive", fg("green", strong("[Enter] Merge All to " + run.base))) : "",
+        action("V", "Diff"), run && !ui.engine.busy && run.tasks[ui.worker] && isQuarantined(run.tasks[ui.worker]) ? action("A", "Approve diff") : "",
+        run && !ui.engine.busy && retry ? action("R", "Retry failed") : "",
+        run?.config.testCommand && !retry && run.status !== "MERGED" ? action("T", "Tests") : "", action("Esc", "Back"));
+    }
+    case "help": return "[Esc] Return to shell";
+  }
+}
+
+function stats(ui: Workspace, w: number) {
+  const count = agentIds(ui).length;
+  const tasks = ui.engine.run?.tasks ?? [];
+  const running = tasks.filter(active).length;
+  const queued = tasks.filter((t) => t.status === "WAIT_SLOT").length;
+  const capacity = ui.engine.run?.config.maxWorkers ?? ui.config.maxWorkers;
+  const shown = (item: NonNullable<typeof ui.config.statusline>[number]) => !ui.config.statusline || ui.config.statusline.includes(item);
+  const host = [...(shown("memory") ? ["Memory: " + Math.round(ui.rss / 1024 / 1024) + "MB"] : []), ...(ui.cpu === undefined || !shown("cpu") ? [] : ["CPU: " + Math.round(ui.cpu) + "%"])];
+  let body = [...(shown("agents") ? [count + " Agents"] : []), ...(shown("worktrees") ? [ui.worktrees + " Worktrees"] : []),
+    ...(ui.engine.busy && shown("slots") ? [running + "/" + capacity + " slots"] : []), ...(queued && shown("slots") ? [queued + " queued"] : []), ...host];
+  if (ui.screen === "plan" && ui.plan) {
+    const routing = ui.routing ?? ui.config;
+    const assigned = new Set(ui.plan.tasks.map((t) => routing.roles[t.role]?.cli)).size;
+    body = [ui.plan.tasks.length + " Tasks", assigned + " Agents Assigned", fg("green", "Git Worktree Isolation Ready"), ...host];
+  } else if (ui.screen === "merge" && tasks.length) {
+    const files = tasks.flatMap((t) => t.files);
+    body = [tasks.filter((t) => t.branch).length + " Branches", files.length + " Files",
+      files.reduce((n, f) => n + f.added + f.removed, 0) + " lines", ...host];
+  } else if (ui.screen === "logs" && tasks.some((t) => t.cost !== undefined)) {
+    body.push("Cost: " + money(tasks.reduce((n, t) => n + (t.cost ?? 0), 0)) + " Total");
+  }
+  const pills = shown("usage") ? usagePill(ui, Math.floor(w * .52)) : "";
+  const right = pills ? (w > 139 ? fg("muted", "Usage: ") : "") + pills : "";
+  const mode = modeTag(ui.mode);
+  while (body.length > 1 && visibleWidth([mode, ...body].join(dot) + right) + 3 > w) body.pop();
+  return sides(mode + dot + fg("muted", body.join("  ·  ")), right, w);
+}
+
+function input(editor: Editor, w: number, placeholder: string, prefix = "> ") {
+  const size = Math.max(4, w - visibleWidth(prefix) - 1);
+  if (!editor.value) return [prefix + CURSOR + fg("muted", fit(placeholder, size))];
+  const before = editor.value.slice(0, editor.cursor);
+  const after = editor.value.slice(editor.cursor);
+  const wrapped = wrap(before, size);
+  let last = wrapped.pop()!;
+  if (visibleWidth(last) === size) { wrapped.push(last); last = ""; }
+  const end = wrap(last + after, size);
+  end[0] = last + CURSOR + end[0].slice(last.length);
+  const start = Math.max(0, wrapped.length - 2);
+  return [...wrapped, ...end].slice(start, start + 3).map((line, i) =>
+    (i === 0 ? prefix : "  ") + line);
+}
+
+function popup(ui: Workspace, w: number, available: number) {
+  const suggestions = slashMatches(ui);
+  const files = ui.completion;
+  if (!suggestions.length && !files.length) return [];
+  const width = Math.min(w, files.length ? 74 : 96);
+  const cols = width - 4;
+  const entries = files.length ? files.map(clean) : suggestions.map(([name, args, text]) =>
+    pad("/" + name, width < 88 ? 14 : 18) + pad(args, width < 88 ? 17 : 19) + fit(text, cols - (width < 88 ? 33 : 39)));
+  const count = Math.max(1, Math.min(entries.length, 7, available - 4));
+  const rows = entries.map((item, i) => (ui.palette === i ? fg("green", "→ ") : "  ") + selected(pad(item, cols - 2), ui.palette === i));
+  const start = Math.min(Math.max(0, ui.palette - count + 1), Math.max(0, rows.length - count));
+  return box(width, files.length ? "Workspace Files" : "Slash Commands", [
+    ...rows.slice(start, start + count), rule(cols), sides(fg("muted", "↑/↓ Navigate · Enter Select · Esc Close"),
+      fg("dim", `${start + 1}–${start + count} / ${rows.length}`), cols),
+  ], { kind: "double", fill: "surface" });
+}
+
+/** A credential is drawn as dots; its length is capped so the box keeps its shape. */
+function masked(field: Editor) {
+  const shown = Object.assign(Object.create(Object.getPrototypeOf(field)) as Editor, { value: "•".repeat(Math.min(field.value.length, 40)) });
+  shown.cursor = shown.value.length;
+  return shown;
+}
+
+function editOverlay(ui: Workspace, w: number, h: number) {
+  const dialog = ui.dialog!;
+  const width = Math.min(w - 2, 74);
+  const values = choices(dialog);
+  const list = values.map((s, i) => selected(pad((i === dialog.index ? "› " : "  ") + clean(s), width - 4), i === dialog.index));
+  const rows = [
+    ...(dialog.help ? wrapWords(dialog.help, width - 4).map((s) => fg("muted", s)) : []),
+    ...input(dialog.secret ? masked(dialog.field) : dialog.field, width - 4, dialog.options ? "Search…" : "Enter a value…"),
+    ...(values.length ? [rule(width - 4), ...viewport(list, Math.min(h - 10, 7, list.length), dialog.index)] : []),
+    ...(ui.error ? [fg("red", clean(ui.error))] : []),
+    "", "[Enter] Apply    [Esc] Cancel" + (dialog.custom ? "    [Tab] Use selection" : ""),
+  ];
+  return box(width, heading(dialog.title), rows, { kind: "double", tone: "teal", fill: "surface" });
+}
+
+function permission(ui: Workspace, w: number, h: number) {
+  const request = ui.engine.pending[0];
+  const worker = ui.engine.run?.tasks.find((t) => t.id === request.taskId);
+  const width = Math.min(w, 82);
+  const index = ui.engine.run?.tasks.findIndex((t) => t.id === request.taskId) ?? -1;
+  const shell = request.toolKind === "execute" || /bash|shell|exec|command|terminal/i.test(request.toolName);
+  const what = shell ? request.commandOrPath.trim().split(/\s+/).slice(0, 2).join(" ") : request.toolName;
+  const lines = [
+    "Worker " + (index + 1 || clean(request.taskId)) + (worker ? " (" + labels[worker.cli] + ")" : "") + " requests an action:", "",
+    ...wrap("Command / path: " + clean(request.commandOrPath.replaceAll("\n", " ↵ ")), width - 4).map((s) => strong(s)),
+    ...wrap("Working dir: " + shortPath(request.cwd), width - 4),
+    "", fg("amber", "[!] Acting outside the editor requires your approval."),
+  ];
+  const max = Math.min(h - 6, lines.length);
+  const keys = width >= 74 ? "[y] Approve once   [n] Deny   [s] Skip task   [a] Allow in this swarm" :
+    "Y Once   N Deny   S Skip task   A Allow in swarm";
+  return box(width, fg("amber", strong("[PERMISSION REQUIRED: " + fit(clean(what), width - 30) + "]")),
+    [...viewport(lines, max, ui.permScroll, true), "", keys, "Allow execution? [y/N]: " + CURSOR],
+    { tone: "amber", kind: "double", fill: "surface", foot: lines.length > max ? "↑/↓ Scroll" : undefined });
+}
+
+export function render(ui: Workspace, cols: number, rows: number, colors = process.env.NO_COLOR === undefined && ui.config.theme !== "mono"): Frame {
+  setTheme(ui.config.theme);
+  if (cols < 64 || rows < 16) return frame(["NEXUS CLI", "Resize to at least 64 × 16", "Ctrl+D to exit"], cols, rows, colors);
+  const margin = cols >= 110 ? 2 : 1;
+  const w = cols - 2 * margin;
+  const padTop = rows >= 30 && ui.screen !== "logs";
+  const top = [...(padTop ? [""] : []), header(ui, w), rule(w)];
+  const setup = ui.screen === "onboarding";
+  const shell = ui.screen === "home";
+  const helpText = hints(ui, w);
+  const error = ui.error || ui.engine.error;
+  const line = error ? fg("red", "! " + clean(error)) : ui.notice ? fg("teal", clean(ui.notice)) : "";
+  const placeholder = ui.screen === "plan" && ui.choice === 2 ? "Tell the planner what to change, then press Enter" : ui.planning ? "Planning with " + labels[ui.config.planner.cli] + "…   Ctrl+C to cancel" :
+    shell ? "Enter a goal, or type / for commands…" : "Type /goal, /status, /logs, /usage, or /merge…";
+  const editor = input(ui.prompt, w, placeholder);
+  const footer = ui.engine.pending.length ? [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []),
+    line || fg("amber", "Waiting for your decision" + (ui.engine.pending.length > 1 ? " · " + ui.engine.pending.length + " requests" : "")),
+    fg("muted", "↑↓ Scroll request · Esc Deny · Ctrl+C Stop")] :
+    setup ? [rule(w), ...(ui.prompt.value ? [...(line ? [line] : []), ...editor] : [line || helpText])] :
+    shell ? [line || rule(w), ...editor, rule(w), stats(ui, w)] :
+      [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []), line || helpText, ...editor];
+  const height = rows - top.length - footer.length;
+  const quick = ui.screen === "roles" && ui.previous === "status" && ui.engine.busy;
+  const view = quick ? dashboard(ui, w, height) : views[ui.screen](ui, w, height);
+  const body = viewport(view, height, ui.scroll && ["help", "agents", "home"].includes(ui.screen) ? ui.scroll : 0, true);
+  // Who took over from whom stays on screen for as long as the run does.
+  const taken = ["status", "merge", "logs"].includes(ui.screen) ? (ui.engine.run?.tasks ?? []).filter((t) => t.replaced) : [];
+  for (const [i, t] of taken.slice(-2).entries()) if (body.length > 6) body[body.length - 1 - i] = fg("amber",
+    `⇄ ${t.id}: ${t.replaced!.cli}${t.replaced!.model ? " (" + clean(t.replaced!.model) + ")" : ""} hit its limit — ${t.cli}${t.model ? " (" + clean(t.model) + (t.effort ? ", " + t.effort : "") + ")" : ""} took over`);
+  let lines = [...top, ...body, ...footer];
+  const popupRows = popup(ui, w, height);
+  if (quick) {
+    const panel = quickRouting(ui, w, height);
+    lines = overlay(lines, w, panel, w - visibleWidth(panel[0]), rows - footer.length - panel.length, false);
+  }
+  if (popupRows.length && !setup) lines = overlay(lines, w, popupRows, 0, rows - footer.length - popupRows.length + (shell ? 1 : 0), false);
+  if (ui.dialog) lines = overlay(lines, w, editOverlay(ui, w, rows));
+  if (ui.engine.pending.length) lines = overlay(lines, w, permission(ui, w, rows));
+  const prefix = spaces(margin);
+  return frame(lines.map((s) => prefix + fit(s, w)), cols, rows, colors);
+}

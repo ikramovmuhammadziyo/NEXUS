@@ -1,0 +1,741 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { discoverAgents, discoverMcp, discoverPlugins, discoverSkills, hostInfo, listModels, probeLlama } from "@nexus/adapters";
+import {
+  askAside, checkPlan, exportRun, git, isQuarantined, planGoal, previewDiff, pruneMissing, readLog, reconcile,
+  who, type EngineAction, type EngineEvent, type EnginePort, type EngineSnapshot,
+} from "@nexus/core";
+import { CliName, type Config, type Mode, type PermissionAnswer, type Plan } from "@nexus/protocol";
+import { redact, usageCsv, writeConfig, type Store } from "@nexus/storage";
+import { clean } from "./cells.ts";
+import { logText } from "./widgets.ts";
+import { dialogKey, edit, openDialog, deliberate } from "./edit.ts";
+import { jumpBudgets, modelsKey, reassign, routeRoles, settingsKey } from "./mapping.ts";
+import { agentIds, clamp, Ring, roles, selectedTask, slashMatches, workspace, type Screen, type Workspace } from "./state.ts";
+import { terminal, type Press } from "./terminal.ts";
+import { render } from "./screen.ts";
+import { everyday } from "./everyday.ts";
+import { compactLabel, compactNotice, mcpKey, modeHelp, modes, parseCompact, pluginsKey, skillsKey } from "./tools.ts";
+
+export { routeRoles };
+export { askTrust, trustFrame } from "./trust.ts";
+
+export interface TuiOptions {
+  root: string;
+  branch: string;
+  store: Store;
+  config: Config;
+  configPath: string;
+  dataDir: string;
+  engine: EnginePort;
+  initial?: "onboarding" | "attach";
+  plan?: Plan;
+  goal?: string;
+  warnings?: string[];
+}
+
+export async function runTui(options: TuiOptions) {
+  const { root, branch, configPath, dataDir, store, config, engine } = options;
+  const ui = workspace(root, branch, configPath, config);
+  ui.persistent = engine.persistent;
+  ui.warnings = options.warnings ?? [];
+  ui.remote = redact(await git(root, "remote", "get-url", "origin").catch(() => ""));
+  ui.engine = await engine.send({ type: "snapshot" });
+  const folder = join(dataDir, "logs");
+  let planner: AbortController | undefined;
+  let asking: AbortController | undefined;
+  let closed = false, failure: Error | undefined, lastInterrupt = 0, diffBusy = false;
+  let scan = 0, preview = 0;
+  // A modal that opens mid-sentence must not read the sentence as approval.
+  let quietSince = Date.now();
+  const history: string[] = [];
+  let historyIndex = 0;
+  const files = await git(root, "ls-files", "-z").then((s) => s.split("\0").filter((file) => file && clean(file) === file).slice(0, 5000), () => []);
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => { finish = resolve; });
+  const pending = new Set<Promise<void>>();
+  const term = terminal((w, h) => render(ui, w, h), handle, close);
+  function task(job: Promise<unknown>) {
+    const wrapped = job.then(() => {}, showError).finally(() => { pending.delete(wrapped); term.request(); });
+    pending.add(wrapped);
+  }
+  function showError(e: unknown) { ui.error = (e as Error)?.message ?? String(e); }
+  function close(err?: Error) {
+    if (closed) return;
+    closed = true;
+    failure = err;
+    planner?.abort();
+    asking?.abort();
+    extra.close();
+    term.dispose();
+    finish();
+  }
+
+  function refreshUsage() {
+    const agents = new Set(agentIds(ui));
+    if (!agents.size) Object.values(ui.config.roles).forEach((r) => agents.add(r.cli));
+    ui.usage = store.usage([...agents]);
+    ui.savings = store.savings();
+    ui.worktrees = store.trees(root).filter((tree) => tree.state !== "MISSING" && tree.taskId !== "*").length;
+  }
+
+  async function probe() {
+    const endpoint = (ui.draft ?? ui.config).llamaEndpoint;
+    const response = await probeLlama(endpoint);
+    if ((ui.draft ?? ui.config).llamaEndpoint === endpoint) ui.llama = response;
+  }
+
+  async function discover() {
+    const number = ++scan;
+    ui.scanning = true;
+    term.request();
+    const agents = await discoverAgents();
+    if (closed || scan !== number) return;
+    ui.agents = agents;
+    ui.scanning = false;
+    if (ui.screen === "onboarding") ui.enabled = new Set(agents.filter((a) => a.status === "Ready" &&
+      (!ui.config.enabledAgents || ui.config.enabledAgents.includes(a.cli))).map((a) => a.cli));
+    refreshUsage();
+  }
+
+  /** Asks each agent in use for its models, once; `again` re-asks. */
+  function loadModels(again = false) {
+    const clis = new Set([...(ui.config.enabledAgents ?? []), ...roles(ui.config).map(([, role]) => role.cli)]);
+    for (const cli of clis) {
+      if (ui.models[cli] && !again) continue;
+      task(listModels(cli).then((list) => { ui.models[cli] = list; }));
+    }
+    if (again || !ui.llama) task(probe());
+  }
+
+  const loadServers = () => task(discoverMcp(ui.config.mcp.servers).then((servers) => { ui.servers = servers; }));
+  /** Settings changed from a list screen are kept at once, without leaving it. */
+  function keep(next: Config, notice: string) {
+    ui.config = writeConfig(configPath, next);
+    ui.notice = notice + " · saved";
+  }
+
+  function setMode(mode: Mode) {
+    ui.mode = mode;
+    ui.notice = modeHelp[mode] + (ui.config.autoMerge ? " · auto-merge is enabled" : "");
+  }
+
+  function aside(question: string) {
+    if (!question) {
+      if (ui.aside) return void (ui.screen !== "btw" && open("btw"));
+      ui.prompt.set("/btw ");
+      return;
+    }
+    asking?.abort();
+    const controller = asking = new AbortController();
+    const entry: NonNullable<typeof ui.aside> = { question, by: who(ui.config.planner) };
+    ui.aside = entry;
+    if (ui.screen !== "btw") open("btw");
+    ui.scroll = 0;
+    task(askAside(question, root, structuredClone(ui.config), store, controller.signal, ui.engine.run)
+      .then((reply) => { entry.answer = reply.text; entry.by = reply.by; }, (error) => { entry.error = (error as Error).message; })
+      .then(() => { if (ui.aside === entry && ui.screen !== "btw" && !controller.signal.aborted) ui.notice = "Side question answered · type /btw to read it"; }));
+  }
+
+  function exportReport(id: string) {
+    const run = id ? store.run(id) : ui.engine.run ?? store.latest(root);
+    if (!run || run.root !== root) throw new Error(id ? "This workspace has no run " + id : "Nothing to export yet: run a /goal first");
+    const paths = exportRun(store, run, dataDir);
+    openDialog(ui, "Report saved · " + run.runId, (choice) => {
+      if (choice !== "Open it") return;
+      const [cmd, ...args] = process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["cmd", "/c", "start", ""] : ["xdg-open"];
+      spawn(cmd, [...args, paths.html], { detached: true, stdio: "ignore" }).on("error", showError).unref();
+    }, ["Close", "Open it"], "", false, `${paths.html}  ·  Markdown: same name, .md`);
+  }
+
+  function updateFiles() {
+    const match = ui.prompt.value.slice(0, ui.prompt.cursor).match(/(?:^|\s)@([^\s]*)$/);
+    ui.completion = match ? files.filter((file) => file.toLowerCase().includes(match[1].toLowerCase())).slice(0, 100) : [];
+    ui.palette = 0;
+  }
+  function clearInput() { ui.prompt.set(""); updateFiles(); }
+
+  function open(screen: Screen) {
+    const previous = ui.screen;
+    ui.previous = previous;
+    ui.screen = screen;
+    ui.error = ui.notice = "";
+    ui.selected = ui.field = ui.scroll = 0;
+    ui.diffOnly = false;
+    ui.search = "";
+    ui.dialog = undefined;
+    clearInput();
+    if (screen === "roles" || screen === "limits") ui.draft = structuredClone(ui.config);
+    else ui.draft = undefined;
+    if (screen === "usage" || screen === "agents") refreshUsage();
+    if (screen === "agents" || screen === "limits") task(probe());
+    if (screen === "models" || screen === "roles") loadModels();
+    if (screen === "models") ui.field = 1;
+    if (screen === "mcp") loadServers();
+    if (screen === "skills") task(Promise.resolve().then(() => { ui.skills = discoverSkills(root); }));
+    if (screen === "plugins") task(Promise.resolve().then(() => { ui.plugins = discoverPlugins(); }));
+    if (screen === "memory") ui.memory = store.recentMemory(200, root);
+    if (screen === "logs") task(updateDiff());
+    term.request();
+  }
+
+  function reloadLogs() {
+    ui.logs.clear();
+    const run = ui.engine.run;
+    if (!run) return;
+    for (const t of run.tasks) {
+      const ring = new Ring<import("@nexus/protocol").LogEntry>();
+      for (const entry of readLog(folder, run.runId, t.id)) ring.add(entry);
+      ui.logs.set(t.id, ring);
+    }
+  }
+  async function updateDiff() {
+    const run = ui.engine.run;
+    const task = selectedTask(ui);
+    if (!run || (ui.screen === "logs" && !task)) return;
+    const n = ++preview;
+    diffBusy = true;
+    try {
+      const text = await previewDiff(run, ui.screen === "merge" ? undefined : task?.id);
+      if (n === preview) ui.diff = text;
+    } catch (e) {
+      if (n === preview) ui.diff = "Diff unavailable: " + (e as Error).message;
+    } finally {
+      if (n === preview) diffBusy = false;
+    }
+  }
+
+  function apply(state: EngineSnapshot) {
+    const old = ui.engine;
+    ui.engine = state;
+    for (const t of state.run?.tasks ?? []) {
+      const before = old.run?.runId === state.run!.runId ? old.run.tasks.find((o) => o.id === t.id) : undefined;
+      if (t.replaced && before && before.cli !== t.cli) ui.notice = `${before.cli} hit its limit — ${who(t)} took over ${t.id}`;
+    }
+    if (state.run && old.run?.runId !== state.run.runId) {
+      ui.worker = 0;
+      ui.folded.clear();
+      reloadLogs();
+    }
+    if (old.pending[0]?.reqId !== state.pending[0]?.reqId) { ui.permScroll = 0; quietSince = Date.now(); }
+    // Never pull the screen from under someone who is typing: the Enter that ends their command
+    // would land on the merge screen.
+    if (old.busy && !state.busy && state.run && ui.screen === "status" && !ui.prompt.value && !ui.dialog) {
+      open("merge");
+      quietSince = Date.now();
+    }
+    if (state.run?.status !== old.run?.status || old.busy !== state.busy) refreshUsage();
+    if (ui.screen === "memory") ui.memory = store.recentMemory(200, root);
+    term.request();
+  }
+
+  function receive(event: EngineEvent) {
+    if (closed) return;
+    if (event.type === "state") return apply(event.state);
+    if (event.type === "disconnected") { ui.error = event.message; ui.engine.pending = []; }
+    else {
+      let ring = ui.logs.get(event.taskId);
+      if (!ring) ui.logs.set(event.taskId, ring = new Ring());
+      ring.add(event.entry);
+      if (ui.screen === "logs" && !ui.diffOnly && ui.scroll && selectedTask(ui)?.id === event.taskId &&
+        (!ui.search || (ui.raw ? event.entry.raw : logText(event.entry.event)).toLowerCase().includes(ui.search.toLowerCase()))) ui.scroll++;
+      if (event.entry.event.type === "usage" || event.entry.event.type === "quota") refreshUsage();
+    }
+    term.request();
+  }
+  function send(action: EngineAction) { task(engine.send(action).then(apply)); }
+
+  function save(draft: Config) {
+    ui.config = writeConfig(configPath, draft);
+    ui.enabled = new Set(ui.config.enabledAgents ?? CliName.options);
+    refreshUsage();
+    if (ui.screen !== "agents" && ui.screen !== "accounts") open(ui.engine.busy ? "status" : "home");
+    ui.notice = "Saved " + configPath;
+  }
+  function start(mode: Mode) {
+    const { goal, plan, routing } = ui;
+    const checked = checkPlan(plan, routing!);
+    if (!checked.plan) throw new Error(checked.problems.join("; "));
+    open("status");
+    send({ type: "start", goal, plan: plan!, config: { ...routing!, mode } });
+  }
+  function setPlan(plan: unknown, goal: string, routing = structuredClone(ui.config)) {
+    const checked = checkPlan(plan, routing);
+    if (!checked.plan) throw new Error(checked.problems.join("; "));
+    ui.goal = goal;
+    ui.plan = checked.plan;
+    ui.planWarnings = checked.warnings;
+    ui.routing = routing;
+    open("plan");
+    ui.choice = 0;
+  }
+  async function plan(text: string, revise?: { plan: Plan; feedback: string[] }) {
+    if (ui.engine.busy || ui.planning) throw new Error("Wait for the running swarm or interrupt it with Ctrl+C");
+    if (!text) { ui.prompt.set("/goal "); return; }
+    open("home");
+    ui.feedback = revise?.feedback ?? [];
+    const controller = new AbortController();
+    planner = controller;
+    ui.planning = true;
+    const routing = structuredClone(ui.config);
+    try {
+      let handover = "";
+      const result = await planGoal(text, root, routing, controller.signal, store, undefined,
+        { revise, notify: (message) => { handover = ui.notice = message; term.request(); },
+          plannedBy: (role) => { routing.planner = role; } });
+      if (controller.signal.aborted) return;
+      setPlan(result, text, routing);
+      // Outside plan mode the plan runs as it is, unless the check found something to look at.
+      if (ui.mode !== "plan" && !ui.planWarnings.length) start(ui.mode);
+      if (handover) ui.notice = handover;
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        // A failed revision keeps the plan it was revising, with the request still typed.
+        if (revise) { setPlan(revise.plan, text, routing); ui.choice = 2; ui.prompt.set(revise.feedback.at(-1)!); }
+        else ui.prompt.set("/goal " + text);
+        throw e;
+      }
+    } finally { ui.planning = false; planner = undefined; }
+  }
+
+  async function editPlan() {
+    const path = mkdtempSync(join(tmpdir(), "nexus-plan-"));
+    const file = join(path, "plan.json");
+    writeFileSync(file, JSON.stringify(ui.plan, null, 2) + "\n", { mode: 0o600 });
+    term.suspend();
+    try {
+      const editor = process.env.VISUAL || process.env.EDITOR || (process.platform === "win32" ? "notepad" : "vi");
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(editor, [file], { stdio: "inherit", shell: /\s/.test(editor) });
+        child.once("error", reject);
+        child.once("exit", (code) => code ? reject(new Error("Editor exited with code " + code)) : resolve());
+      });
+      setPlan(JSON.parse(readFileSync(file, "utf8")), ui.goal, ui.routing);
+    } finally {
+      rmSync(path, { recursive: true, force: true });
+      term.resume();
+    }
+  }
+
+  function note(content: string) {
+    if (!content.trim()) throw new Error("Enter a note");
+    store.addMemory(ui.engine.run?.runId ?? "manual", "*", "user", content, root);
+    open("memory");
+    ui.notice = "Shared with this workspace";
+  }
+
+  /** Shows a past run in the status or merge screen. */
+  function openRun(runId: string) {
+    if (ui.engine.busy) throw new Error("Finish the current swarm before switching runs");
+    task(engine.send({ type: "open", runId }).then((state) => {
+      apply(state);
+      ui.worker = 0;
+      reloadLogs();
+      open("merge");
+    }));
+  }
+  const extra = everyday({
+    ui, root, store, task, open, keep, setPlan, openRun,
+    engine: { send }, lend: (run) => term.lend(run), refresh: refreshUsage,
+    forgetPlan: () => {
+      planner?.abort();
+      asking?.abort();
+      ui.plan = ui.routing = ui.aside = undefined;
+      ui.goal = "";
+      ui.feedback = ui.planWarnings = [];
+    },
+  });
+
+  function command(text: string) {
+    text = text.trim();
+    if (!text) return;
+    // Even mistyped credentials after an account command must stay out of recall.
+    if (!/^\/(?:login|logout)(?:\s|$)/i.test(text)) history.push(text);
+    historyIndex = history.length;
+    clearInput();
+    if (!text.startsWith("/")) return task(plan(text));
+    const [verb] = text.split(/\s+/);
+    const arg = text.slice(verb.length).trim();
+    switch (verb.toLowerCase()) {
+      case "/goal": task(plan(arg)); break;
+      case "/plan": setMode("plan"); if (arg) task(plan(arg)); break;
+      case "/settings": open(arg === "limits" ? "limits" : "roles"); break;
+      case "/agents": open("agents"); break;
+      case "/model":
+      case "/models": open("models"); break;
+      case "/status": open("status"); break;
+      case "/logs": {
+        if (arg) {
+          const idx = ui.engine.run?.tasks.findIndex((t) => t.id === arg) ?? -1;
+          const id = idx < 0 ? Number(arg.replace(/^worker-?/, "")) - 1 : idx;
+          if (!Number.isInteger(id) || !ui.engine.run?.tasks[id]) throw new Error("Unknown worker " + arg);
+          ui.worker = id;
+        }
+        open("logs"); break;
+      }
+      case "/usage":
+        open("usage");
+        ui.selected = Math.max(0, ui.usage.findIndex((row) => row.cli === arg));
+        break;
+      case "/merge":
+        if (!arg) { open("merge"); break; }
+        if (store.run(arg)?.root !== root) throw new Error("This workspace has no run " + arg);
+        openRun(arg);
+        break;
+      case "/btw": aside(arg); break;
+      case "/export": exportReport(arg); break;
+      case "/mcp": open("mcp"); break;
+      case "/skills": open("skills"); ui.search = arg; break;
+      case "/plugins": open("plugins"); ui.search = arg; break;
+      case "/autocompact": {
+        const apply = (value: string) => {
+          const next = structuredClone(ui.config);
+          next.autoCompact = parseCompact(value);
+          keep(next, compactNotice(next.autoCompact));
+        };
+        if (arg) apply(arg);
+        else openDialog(ui, "Auto-compact · now " + compactLabel(ui.config.autoCompact), apply,
+          ["auto", "150k", "200k", "400k", "off"], "", true,
+          "Context size at which agents summarize. Followed by claude (100k-2m), codex, and opencode for off.");
+        break;
+      }
+      case "/mode":
+        if (arg && !modes.includes(arg as Mode)) throw new Error("Modes: plan, accept, auto");
+        setMode(arg ? arg as Mode : modes[(modes.indexOf(ui.mode) + 1) % modes.length]);
+        break;
+      case "/memory": if (arg.startsWith("add ")) note(arg.slice(4)); else open("memory"); break;
+      case "/help": open("help"); break;
+      case "/detach":
+        if (!engine.persistent) throw new Error("This foreground session cannot detach");
+        close(); break;
+      case "/exit":
+      case "/quit": close(); break;
+      default: if (!extra.command(verb.toLowerCase(), arg)) throw new Error("Unknown command. Type /help to see available commands.");
+    }
+  }
+
+  function promptKey(key: Press) {
+    const matches = slashMatches(ui);
+    const files = ui.completion;
+    const count = files.length || matches.length;
+    if (count && (key.name === "up" || key.name === "down")) {
+      ui.palette = (ui.palette + count + (key.name === "up" ? -1 : 1)) % count;
+      return;
+    }
+    if ((key.name === "tab" || key.name === "return") && count && !key.meta && !key.shift) {
+      if (files.length) {
+        const editor = ui.prompt;
+        const start = editor.value.lastIndexOf("@", editor.cursor);
+        const ref = files[ui.palette];
+        editor.value = editor.value.slice(0, start + 1) + ref + " " + editor.value.slice(editor.cursor);
+        editor.cursor = start + ref.length + 2;
+        updateFiles();
+        return;
+      }
+      const name = matches[ui.palette][0];
+      if (key.name === "tab" || name === "goal") { ui.prompt.set("/" + name + " "); updateFiles(); }
+      else command("/" + name);
+    } else if (key.name === "return" && !key.shift && !key.meta) command(ui.prompt.value);
+    else if (key.name === "up" || key.name === "down") {
+      historyIndex = clamp(historyIndex + (key.name === "up" ? -1 : 1), history.length + 1);
+      ui.prompt.set(history[historyIndex] ?? "");
+      updateFiles();
+    } else if (edit(ui.prompt, key)) updateFiles();
+  }
+
+  function agentKey(key: Press) {
+    if (key.name === "r") { task(discover()); task(probe()); }
+    if (key.name === "m") task(probe());
+    if (key.name === "d") task((async () => {
+      await Promise.all([discover(), probe()]);
+      ui.warnings = await reconcile(store, root);
+      const gitVersion = await git(root, "--version");
+      ui.notice = [gitVersion, "SQLite ready", ui.agents.filter((a) => a.status === "Ready").length + " CLIs ready",
+        ui.warnings[0] ?? "No stale worktrees"].join("  ·  ");
+    })());
+    if (key.name === "p") task(pruneMissing(store, root).then((removed) => {
+      ui.notice = "Pruned " + removed.length + " missing worktree records"; refreshUsage();
+    }));
+    if (key.name === "space") {
+      const cli = CliName.options[ui.selected];
+      const setup = ui.screen === "accounts" && ui.previous === "onboarding";
+      const list = new Set(setup ? ui.enabled : ui.config.enabledAgents ?? agentIds(ui));
+      if (list.has(cli)) list.delete(cli);
+      else if (ui.agents[ui.selected]?.status === "Ready") list.add(cli);
+      else throw new Error(cli + " is unavailable");
+      if (setup) ui.enabled = list;
+      else save(routeRoles(structuredClone(ui.config), [...list]));
+    }
+  }
+
+  function workerKey(key: Press, delta: number, armed: boolean) {
+    const run = ui.engine.run;
+    if (!run) return;
+    if (ui.diffOnly) {
+      if (key.name === "d" || key.name === "v") { ui.diffOnly = false; ui.scroll = 0; }
+      else ui.scroll = Math.max(0, ui.scroll + delta);
+      return;
+    }
+    if (ui.screen === "logs") {
+      if (key.name === "tab") {
+        ui.worker = (ui.worker + (key.shift ? -1 : 1) + run.tasks.length) % run.tasks.length;
+        ui.scroll = 0; ui.diff = "";
+        task(updateDiff());
+      } else if (key.name === "l") ui.raw = !ui.raw;
+      else if (key.name === "d") { ui.diffOnly = true; ui.scroll = 0; task(updateDiff()); }
+      else if (key.name === "end") ui.scroll = 0;
+      else if (delta) ui.scroll = clamp(ui.scroll - delta, ui.logs.get(selectedTask(ui)!.id)?.values().length ?? 0);
+      return;
+    }
+    if (ui.screen === "merge" && (key.name === "pageup" || key.name === "pagedown")) {
+      const lines = run.tasks.reduce((n, t) => n + t.files.length + 7, 0);
+      ui.scroll = clamp(ui.scroll + delta, lines);
+    } else if (delta) {
+      ui.worker = clamp(ui.worker + Math.sign(delta), run.tasks.length);
+      ui.scroll = 0;
+    }
+    const worker = selectedTask(ui);
+    if (!worker) return;
+    if (key.name === "l") { open("logs"); return; }
+    if (ui.screen === "status") {
+      if (key.name === "k") send({ type: "cancel", taskId: worker.id });
+      if (key.name === "space") {
+        if (ui.folded.has(worker.id)) ui.folded.delete(worker.id);
+        else ui.folded.add(worker.id);
+      }
+      if (key.name === "s") open("roles");
+      if (key.name === "return" && !ui.engine.busy) open("merge");
+    } else if (key.name === "a" && isQuarantined(worker) && !ui.engine.busy) {
+      openDialog(ui, "Out-of-bounds diff · " + worker.id, (choice) => {
+        if (choice === "Approve and integrate") send({ type: "approve", runId: run.runId, taskId: worker.id });
+      }, ["Keep quarantined", "Approve and integrate"], "", false,
+      clean(worker.detail!) + ". Approving adds this commit to the integration branch, not to " + run.base + ".");
+    } else if (key.name === "v") { ui.diffOnly = true; ui.scroll = 0; ui.diff = ""; task(updateDiff()); }
+    else if (key.name === "return" && run.status === "READY") {
+      // Merging writes to the operator's branch, so a stray or doubled Enter does not count.
+      if (armed) send({ type: "review", runId: run.runId, merge: true });
+      else ui.notice = "Pause a moment, then press Enter to merge";
+    }
+    else if (key.name === "t" && run.config.testCommand) send({ type: "review", runId: run.runId, merge: false });
+    else if (key.name === "r" && run.tasks.some((t) => t.status !== "DONE")) {
+      open("status"); send({ type: "retry", runId: run.runId });
+    }
+  }
+
+  function keypress(key: Press) {
+    ui.error = ui.notice = "";
+    if (key.ctrl && key.name === "c") {
+      if (Date.now() - lastInterrupt < 1500) return close();
+      lastInterrupt = Date.now();
+      if (planner) planner.abort();
+      else if (ui.engine.busy) send({ type: "cancel" });
+      else { clearInput(); ui.dialog = undefined; }
+      ui.notice = "Press Ctrl+C again to exit";
+      return;
+    }
+    if (key.ctrl && key.name === "d" && !ui.prompt.value) return close();
+    const delta = key.name === "up" ? -1 : key.name === "down" ? 1 : key.name === "pageup" ? -8 : key.name === "pagedown" ? 8 : 0;
+    const armed = deliberate(quietSince, Date.now());
+    quietSince = Date.now();
+    const request = ui.engine.pending[0];
+    if (request) {
+      const answer: Record<string, PermissionAnswer> = { y: "ALLOW_ONCE", n: "DENY", s: "SKIP", a: "ALLOW_SWARM", escape: "DENY", return: "DENY" };
+      if (key.name && Object.hasOwn(answer, key.name) && (armed || key.name === "escape")) send({ type: "answer", reqId: request.reqId, decision: answer[key.name] });
+      else if (key.name && Object.hasOwn(answer, key.name)) ui.notice = "Pause a moment, then answer the request";
+      if (delta) ui.permScroll = Math.max(0, ui.permScroll + delta);
+      return;
+    }
+    if (ui.dialog) return dialogKey(ui, key);
+    const bound = key.ctrl ? ui.config.keys["ctrl+" + key.name] : undefined;
+    if (bound && ui.screen !== "onboarding") return command(bound);
+    if (key.name === "tab" && key.shift && ui.screen !== "onboarding" && !(ui.screen === "logs" && !ui.prompt.value))
+      return setMode(modes[(modes.indexOf(ui.mode) + 1) % modes.length]);
+    if (ui.screen === "onboarding") {
+      if (ui.prompt.value || key.text === "/") {
+        if (key.name === "escape") return clearInput();
+        if (key.name === "return") {
+          const cmd = ui.prompt.value.trim();
+          if (!/^\/(?:login|logout)(?:\s+\w+)?$/i.test(cmd)) throw new Error("Use /login or /logout during setup");
+          return command(cmd);
+        }
+        edit(ui.prompt, key);
+        return;
+      }
+      if (delta) ui.selected = clamp(ui.selected + delta, CliName.options.length);
+      if (key.name === "escape") return close();
+      if (ui.scanning) return;
+      if (key.name === "l") return command("/login");
+      if (key.name === "space") {
+        const item = ui.agents[ui.selected];
+        if (item.status === "Auth missing") return command("/login " + item.cli);
+        if (item.status !== "Ready") throw new Error(item.cli + " · " + item.status);
+        if (ui.enabled.has(item.cli)) ui.enabled.delete(item.cli); else ui.enabled.add(item.cli);
+      }
+      if (key.name === "return") {
+        if (!ui.enabled.size && ui.agents.some((a) => a.status === "Auth missing")) return command("/login");
+        save(routeRoles(structuredClone(ui.config), [...ui.enabled]));
+        open("roles");
+      }
+      return;
+    }
+
+    if (key.name === "escape") {
+      if (ui.prompt.value) { clearInput(); return; }
+      if (ui.diffOnly) { ui.diffOnly = false; ui.scroll = 0; return; }
+      if (ui.screen === "logs" && ui.search) { ui.search = ""; ui.scroll = 0; return; }
+      if (ui.screen === "logs") return open(ui.previous === "merge" ? "merge" : "status");
+      if (ui.screen === "plan") { ui.plan = undefined; ui.routing = undefined; }
+      extra.escape();
+      if (ui.screen === "accounts" && ui.previous === "onboarding") {
+        const selected = ui.selected;
+        open("onboarding");
+        ui.selected = selected;
+        for (const a of ui.agents) if (a.status !== "Ready") ui.enabled.delete(a.cli);
+        return;
+      }
+      if (ui.screen === "btw") {
+        if (ui.aside && ui.aside.answer === undefined && !ui.aside.error) { asking?.abort(); ui.aside = undefined; }
+        return open(ui.engine.busy ? "status" : ui.plan ? "plan" : "home");
+      }
+      return open(ui.previous === "status" && ui.screen !== "status" ? "status" : "home");
+    }
+    if (key.text === "/" && !ui.prompt.value && ui.screen === "logs" && !ui.diffOnly)
+      return openDialog(ui, "Search worker logs", (s) => { ui.search = s; ui.scroll = 0; }, undefined, ui.search);
+    // The third answer under a plan is a text field: what is typed there goes back to the planner.
+    if (ui.screen === "plan" && ui.choice === 2 && ui.plan && key.text !== "/" && !ui.prompt.value.startsWith("/")) {
+      if (key.name === "up" || key.name === "down") ui.choice = clamp(ui.choice + delta, 3);
+      else if (key.name === "return" && !key.shift && !key.meta) {
+        const change = ui.prompt.value.trim();
+        if (!change) throw new Error("Type what the planner should change, then press Enter");
+        const revise = { plan: ui.plan, feedback: [...ui.feedback, change] };
+        const goal = ui.goal;
+        clearInput();
+        task(plan(goal, revise));
+      } else edit(ui.prompt, key);
+      return;
+    }
+    if (ui.prompt.value || ui.screen === "home" || key.text === "/" || key.paste) return promptKey(key);
+    switch (ui.screen) {
+      case "models":
+        return modelsKey(ui, key, (next, notice) => {
+          ui.config = writeConfig(configPath, next);
+          ui.notice = notice + " · saved";
+          loadModels();
+        }, () => loadModels(true));
+      case "roles":
+      case "limits":
+        return settingsKey(ui, key, () => save(ui.draft!), () => task(probe()));
+      case "mcp":
+        return mcpKey(ui, key, keep, loadServers);
+      case "skills":
+        return skillsKey(ui, key, keep);
+      case "plugins":
+        return pluginsKey(ui, key, keep);
+      case "btw":
+        if (delta) ui.scroll = Math.max(0, ui.scroll + delta);
+        break;
+      case "plan":
+        if (!ui.plan || !ui.routing) break;
+        if (delta) ui.choice = clamp(ui.choice + Math.sign(delta), 3);
+        if (key.name === "left" || key.name === "right") ui.selected = clamp(ui.selected + (key.name === "left" ? -1 : 1), ui.plan.tasks.length);
+        if (key.text === "1" || key.text === "2") return start(key.text === "1" ? "accept" : "auto");
+        if (key.text === "3") ui.choice = 2;
+        if (key.name === "e") task(editPlan());
+        if (key.name === "m") reassign(ui);
+        if (key.name === "return") start(ui.choice === 1 ? "auto" : "accept");
+        break;
+      case "status":
+      case "logs":
+      case "merge":
+        workerKey(key, delta, armed);
+        break;
+      case "agents":
+        if (delta) ui.selected = clamp(ui.selected + delta, CliName.options.length);
+        agentKey(key);
+        break;
+      case "memory":
+        if (delta) ui.selected = clamp(ui.selected + delta, ui.memory.length);
+        if (key.name === "r") ui.memory = store.recentMemory(200, root);
+        if (key.name === "a") openDialog(ui, "Add a note for all agents", note);
+        break;
+      case "usage":
+        if (delta) ui.selected = clamp(ui.selected + delta, ui.usage.length);
+        if (key.name === "tab") ui.dollars = !ui.dollars;
+        if (key.name === "r") refreshUsage();
+        if (key.name === "b") { open("limits"); jumpBudgets(ui); }
+        if (key.name === "e") openDialog(ui, "Export usage", (ext) => {
+          const path = join(dataDir, `usage-${Date.now()}.${ext}`);
+          writeFileSync(path, ext === "csv" ? usageCsv(ui.usage) : JSON.stringify(ui.usage, null, 2), { mode: 0o600 });
+          ui.notice = "Exported " + path;
+        }, ["csv", "json"]);
+        break;
+      case "accounts":
+        if (key.name === "space" && ui.accounts) return agentKey(key);
+        return extra.key(key, delta);
+      case "runs":
+      case "page":
+        extra.key(key, delta);
+        break;
+      case "help":
+        if (delta) ui.scroll = clamp(ui.scroll + delta, 60);
+        break;
+    }
+  }
+
+  function handle(key: Press) {
+    if (closed) return;
+    try { keypress(key); }
+    catch (error) { showError(error); }
+    term.request();
+  }
+
+  const off = engine.subscribe(receive);
+  let last = Date.now(), usage = process.cpuUsage(), lastDiff = 0;
+  const interval = setInterval(() => {
+    const animating = ui.engine.busy || ui.planning || extra.working()
+      || ui.screen === "btw" && ui.aside && ui.aside.answer === undefined && !ui.aside.error;
+    if (!animating && (!(ui.screen === "usage" || ui.screen === "memory") || Date.now() - last < 1000)) return;
+    ui.now = Date.now();
+    if (ui.now - last >= 1000) {
+      const cpu = process.cpuUsage(usage);
+      ui.cpu = (cpu.user + cpu.system) / ((ui.now - last) * 10);
+      ui.rss = process.memoryUsage().rss;
+      last = ui.now;
+      usage = process.cpuUsage();
+      refreshUsage();
+      if (ui.screen === "memory") ui.memory = store.recentMemory(200, root);
+    }
+    if (ui.screen === "logs" && ui.now - lastDiff > 1400 && !diffBusy) { lastDiff = ui.now; task(updateDiff()); }
+    term.request();
+  }, 120);
+
+  try {
+    if (options.plan) setPlan(options.plan, options.goal || "Plan file");
+    else if (options.initial === "attach" || ui.engine.busy) open(ui.engine.busy ? "status" : "merge");
+    else if (options.initial === "onboarding") open("onboarding");
+    reloadLogs();
+    refreshUsage();
+    task(discover());
+    task(probe());
+    task(hostInfo().then((host) => { ui.host = host; }));
+    term.resume();
+    await done;
+    if (failure) throw failure;
+  } finally {
+    clearInterval(interval);
+    term.dispose();
+    off();
+    planner?.abort();
+    asking?.abort();
+    extra.close();
+    await Promise.allSettled([...pending]);
+    engine.close();
+  }
+}
+
+export { render } from "./screen.ts";
+export { Ring, workspace } from "./state.ts";
+export { differential } from "./terminal.ts";
+export { visibleWidth, sliceByColumn, wrap, fit } from "./cells.ts";

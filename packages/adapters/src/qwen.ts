@@ -1,28 +1,38 @@
 import type { AgentEvent } from "@nexus/protocol";
 import type { AgentAdapter } from "./index.ts";
+import { mcpConfigFile } from "./mcp.ts";
+import { runMcp } from "./proc.ts";
 
 const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit/i;
 const failure = (message: string): AgentEvent => ({ type: "error", message, rateLimited: RATE_LIMIT.test(message) });
 
 export const qwen: AgentAdapter = {
   cli: "qwen",
-  command({ prompt, role, jsonSchema, timeoutMs }) {
+  command(request) {
+    const { prompt, role, jsonSchema, timeoutMs, auto } = request;
     // Headless (spec 2.4): JSONL on stdout, prompt on stdin — `-p` is deprecated upstream.
     // --safe-mode ignores untrusted repo QWEN.md, hooks, extensions and MCP servers.
-    // yolo: workers run unattended inside their worktree (the git boundary gate still
-    // quarantines out-of-bounds diffs); plan: the planner is read-only, no edits or shell.
+    // Broader shell approvals must be an explicit operator choice.
     const args = ["--output-format", "stream-json", "--safe-mode",
-      "--approval-mode", jsonSchema ? "plan" : "yolo"];
+      "--approval-mode", jsonSchema || role.readOnly ? "plan" : role.autoApprove ? "yolo" : auto ? "auto" : "auto-edit"];
     if (role.model) args.push("--model", role.model);
+    if (role.maxTurns) args.push("--max-session-turns", String(role.maxTurns));
+    if (role.maxToolCalls) args.push("--max-tool-calls", String(role.maxToolCalls));
     if (jsonSchema) args.push("--json-schema", JSON.stringify(jsonSchema));
     // Self-imposed wall budget: qwen aborts itself (exit 55) instead of needing a kill.
     args.push("--max-wall-time", `${Math.max(1, Math.ceil(timeoutMs / 1000))}s`);
-    return { cmd: "qwen", args, stdin: prompt };
+    // Safe mode drops configured servers but keeps the ones passed here.
+    const servers = jsonSchema ? [] : runMcp("qwen", request);
+    const file = servers.length ? mcpConfigFile(servers) : undefined;
+    if (file) args.push("--mcp-config", file.path, "--allowed-tools", servers.map((s) => "mcp__" + s.name).join(","));
+    return { cmd: "qwen", args, stdin: prompt, cleanup: file?.remove };
   },
   parse(m) {
     if (m.type === "assistant") {
       const events = (m.message?.content ?? []).flatMap((block: any): AgentEvent[] =>
         block.type === "text" ? [{ type: "text", text: block.text }]
+          : block.type === "tool_use" && block.name === "todo_write" ? [{ type: "plan", replace: true,
+            steps: (block.input?.todos ?? []).map((t: any, i: number) => ({ id: String(t.id ?? i), title: t.content, status: t.status })) }]
           : block.type === "tool_use" && block.name !== "structured_output" ? [{ type: "tool", name: block.name }]
           : []); // structured_output is qwen's synthetic schema tool, not a real action
       // Defensive: truncation normally surfaces as a failed result (issue #15328 lineage).

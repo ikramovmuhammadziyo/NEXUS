@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { childEnv, claude, opencode } from "@nexus/adapters";
+import { expect, test, vi } from "vitest";
+import { childEnv, claude, opencode, runAgent } from "@nexus/adapters";
 
 // Shapes recorded from claude 2.1.358 and opencode 1.18.30.
 test("claude: is_error wins over subtype success", () => {
@@ -23,4 +23,33 @@ test("opencode: only reason=stop completes; truncation fails", () => {
 test("child env drops unrelated secrets", () => {
   const env = childEnv("opencode", { PATH: "/bin", ANTHROPIC_API_KEY: "a", AWS_SECRET_ACCESS_KEY: "b", OPENCODE_X: "c" });
   expect(Object.keys(env)).toEqual(["PATH", "OPENCODE_X"]);
+});
+
+test("claude: an empty result is rebuilt from the streamed reply", async () => {
+  const lines = [
+    { type: "assistant", message: { content: [{ type: "text", text: "Added the route." }] } },
+    { type: "result", subtype: "success", result: "", usage: { output_tokens: 40 } },
+  ].map((line) => JSON.stringify(line));
+  const result = await runAgent({ ...claude, command: () => ({ cmd: "printf", args: ["%s\\n", ...lines] }) },
+    { cwd: process.cwd(), prompt: "x", role: { cli: "claude" }, timeoutMs: 5000 });
+  expect(result).toMatchObject({ ok: true, text: "Added the route." });
+});
+
+test("a worker cannot echo a provider credential or private thought into streamed logs or handoffs", async () => {
+  const key = "opaque-value-345600abc";
+  vi.stubEnv("ANTHROPIC_API_KEY", key);
+  const records: unknown[] = [];
+  try {
+    const reply = { type: "assistant", message: { content: [
+      { type: "thinking", thinking: "private scratch text", signature: "private-signature" },
+      { type: "text", text: "completed with " + key },
+    ] } };
+    const agent = { ...claude, command: () => ({ cmd: "sh", args: ["-c",
+      `echo "$ANTHROPIC_API_KEY" >&2\nprintf '%s\\n' '${JSON.stringify(reply)}' '{"type":"result","subtype":"success","result":""}'`] }) };
+    const result = await runAgent(agent, { cwd: process.cwd(), prompt: "test", role: { cli: "claude" }, timeoutMs: 5000,
+      onEvent: (event, raw) => records.push({ event, raw }) });
+    expect(result).toMatchObject({ ok: true, text: "completed with [redacted]" });
+    expect(JSON.stringify(records)).not.toMatch(/opaque-value|private scratch|private-signature/);
+    expect(JSON.stringify(records)).toContain("completed with");
+  } finally { vi.unstubAllEnvs(); }
 });

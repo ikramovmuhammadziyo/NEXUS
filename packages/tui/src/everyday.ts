@@ -1,0 +1,550 @@
+import { spawn } from "node:child_process";
+import {
+  accountStatus, discoverAgents, discoverHooks, interactive, labels, loginMethods, logoutArgs, removeKeys,
+  saveKey, sendKey, type Account, type LoginMethod,
+} from "@nexus/adapters";
+import {
+  archiveRun, checkChange, checkHealth, git, lastMerge, MEMORY_BLOCK, pastRuns, pickReviewer, previewDiff, reconcile, removeRun,
+  renameRun, revertMerge, runName, workingDiff, who, type CheckKind, type EngineAction,
+} from "@nexus/core";
+import { CliName, type Config, type Plan, type RunRecord } from "@nexus/protocol";
+import type { Store } from "@nexus/storage";
+import { bg, box, clean, fg, fit, pad, rule, spaces, strong, visibleWidth, wrap, wrapWords } from "./cells.ts";
+import { openDialog } from "./edit.ts";
+import { clamp, commands, type Page, type Screen, type Workspace } from "./state.ts";
+import type { Press } from "./terminal.ts";
+
+// ---- drawing ----
+
+const spinner = (ui: Workspace) => "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10];
+const windowed = (rows: string[], at: number, room: number) => rows.slice(Math.max(0, Math.min(at - room + 1, rows.length - room))).slice(0, room);
+const tone = { "signed in": "green", configured: "teal", "not signed in": "amber", unknown: "muted", "not installed": "dim" } as const;
+
+export function accountsPanel(ui: Workspace, width: number, h: number) {
+  const w = Math.min(width, 106), narrow = w < 90, roomy = h >= 18;
+  const panel = (lines: string[]) => {
+    const rows = box(w, heading("Agents · sign-in"), lines, { centered: true });
+    const left = spaces(Math.floor((width - w) / 2));
+    return [...Array(Math.max(0, Math.floor((h - rows.length) / 2))).fill(""), ...rows.map((line) => left + line)];
+  };
+  if (!ui.accounts) return panel(["", fg("teal", spinner(ui) + " Checking agent accounts…"), ""]);
+  const rows = ui.accounts.map((a, i) => {
+    const active = ui.enabled.has(a.cli) && a.state !== "not installed";
+    const row = fg(active ? "green" : "dim", active ? "[x] " : "[ ] ") + pad(labels[a.cli], 19) +
+      fg(tone[a.state], pad((a.state === "signed in" ? "● " : a.state === "configured" ? "◉ " : "○ ") + a.state, 18)) +
+      (narrow ? "" : fg("muted", fit(clean(a.detail), w - 47)));
+    return (i === ui.selected ? fg("green", "→ ") : "  ") + (i === ui.selected ? bg("selection", pad(row, w - 6)) : row);
+  });
+  const chosen = ui.accounts[ui.selected];
+  const out = ui.accounts.filter((a) => a.state === "not signed in").map((a) => a.cli);
+  const uncertain = ui.accounts.filter((a) => a.state === "unknown").map((a) => a.cli);
+  return panel([
+    ...(roomy ? ["", fg("muted", "  [x] Enabled    ·    Keys are checked when the agent runs."), ""] : []),
+    fg("muted", pad("      Agent", 25) + pad("Account", 18) + (narrow ? "" : "Details")), rule(w - 4),
+    ...windowed(rows, ui.selected, Math.max(1, h - (narrow ? 8 : 7) - (roomy ? 4 : 0))), rule(w - 4),
+    ...(chosen && narrow ? [fg("muted", clean(chosen.detail))] : []),
+    out.length ? fg("amber", "Not signed in: " + out.join(", ")) : uncertain.length ? fg("amber", "Unknown: " + uncertain.join(", ")) :
+      fg("muted", "Choose an agent to manage its account."),
+    fg("teal", "Enter sign in or add a key  ·  X sign out"),
+    ...(roomy ? [""] : []),
+  ]);
+}
+
+const when = (t: number) => new Date(t).toLocaleString("sv-SE").slice(0, 16);
+
+export function runsPanel(ui: Workspace, w: number, h: number) {
+  const runs = ui.runs ?? [];
+  const title = heading("Past runs" + (ui.archived ? " · archived shown" : ""));
+  if (!runs.length) return box(w, title, ["No runs here yet. Type /goal followed by what you want.", "", fg("muted", "H show archived  ·  Esc back")]);
+  const rows = runs.map((r, i) => {
+    const colour = r.status === "MERGED" || r.status === "READY" ? "green" : r.status === "FAILED" ? "red" : r.status === "CANCELLED" ? "dim" : "amber";
+    const head = pad(r.runId.slice(0, 8), 10) + pad(when(r.createdAt), 18) + fg(colour, pad(r.status, 11));
+    const row = head + fit((r.archived ? "[archived] " : "") + clean(r.name ?? r.goal).replace(/\s+/g, " "), Math.max(8, w - 45));
+    return (i === ui.selected ? fg("green", "→ ") : "  ") + (i === ui.selected ? bg("selection", pad(row, w - 6)) : row);
+  });
+  return box(w, title, [fg("muted", pad("  Run", 12) + pad("Started", 18) + pad("Status", 11) + "Name or goal"),
+    ...windowed(rows, ui.selected, Math.max(3, h - 6)), "",
+    fg("muted", "Enter open  ·  R rename  ·  A archive  ·  D delete  ·  H archived  ·  Esc back")]);
+}
+
+/** Lines ready to draw; the key handler counts the same list to stop scrolling at the end. */
+function pageLines(page: Page, inner: number) {
+  return page.lines.flatMap((text) => text.split("\n")).flatMap((raw) => {
+    const line = clean(raw);
+    if (page.diff) {
+      const colour = line.startsWith("diff ") ? "bright" : line.startsWith("@@") ? "teal" : line.startsWith("+") ? "green" : line.startsWith("-") ? "red" : "ink";
+      return (visibleWidth(line) <= inner ? [line] : wrap(line, inner)).map((part) => fg(colour, part));
+    }
+    return visibleWidth(line) <= inner ? [line] : wrapWords(line, inner);
+  });
+}
+
+export function pagePanel(ui: Workspace, w: number, h: number) {
+  const page = ui.page;
+  if (!page) return ["Nothing to show."];
+  const inner = w - 4;
+  const body = [...(page.busy ? [fg("teal", spinner(ui) + " " + page.busy), fg("muted", "Work in progress continues. Esc cancels.")] : []), ...pageLines(page, inner)];
+  const room = Math.max(3, h - 4);
+  const top = clamp(ui.scroll, Math.max(1, body.length - room + 1));
+  if (ui.scroll > top) ui.scroll = top;
+  return box(w, heading(page.title), [...body.slice(top, top + room),
+    ...(body.length > room ? [fg("muted", `↑/↓ Scroll · ${top + 1}-${Math.min(body.length, top + room)} of ${body.length}`)] : [])]);
+}
+
+function heading(text: string) { return fg("teal", strong(text)); }
+
+// ---- behaviour ----
+
+export interface Context {
+  ui: Workspace;
+  root: string;
+  store: Store;
+  engine: { send: (action: EngineAction) => void };
+  task: (job: Promise<unknown>) => void;
+  open: (screen: Screen) => void;
+  keep: (next: Config, notice: string) => void;
+  setPlan: (plan: unknown, goal: string, routing?: Config) => void;
+  lend: (run: () => Promise<void>) => Promise<void>;
+  refresh: () => void;
+  openRun: (runId: string) => void;
+  forgetPlan: () => void;
+}
+
+const confirm = (ui: Workspace, title: string, yes: string, help: string, act: () => void) =>
+  openDialog(ui, title, (choice) => { if (choice === yes) act(); }, ["Cancel", yes], "", false, help);
+
+export function everyday(ctx: Context) {
+  const { ui, root, store, task, open, keep } = ctx;
+  let checking: AbortController | undefined;
+  let checks = 0;
+  let scan = 0;
+
+  function show(page: Page) {
+    if (ui.screen !== "page") open("page");
+    ui.page = page;
+    ui.scroll = 0;
+  }
+
+  function findRun(id: string) {
+    const run = id ? store.run(id) ?? findPrefix(id) : ui.engine.run ?? store.latest(root);
+    if (!run || run.root !== root) throw new Error(id ? "This workspace has no run " + id : "No run yet: start with /goal");
+    return run;
+  }
+  function findPrefix(id: string) {
+    const match = store.runs(root, 1000).filter((r) => r.runId.startsWith(id));
+    return match.length === 1 ? store.run(match[0].runId) : undefined;
+  }
+  const idle = () => { if (ui.engine.busy || ui.planning) throw new Error("Wait for the running swarm, or /stop it first"); };
+
+  // ---- sign-in ----
+
+  async function accounts() {
+    const id = ++scan;
+    ui.accounts = undefined;
+    const agents = await discoverAgents();
+    const list = await Promise.all(agents.map((a) => accountStatus(a)));
+    if (id !== scan) return;
+    ui.agents = agents;
+    ui.accounts = list;
+    ctx.refresh();
+    return list;
+  }
+
+  async function handOver(cli: CliName, args: string[], instruction?: string) {
+    const program = interactive(cli, args);
+    await ctx.lend(() => new Promise<void>((resolve, reject) => {
+      process.stdout.write(`\nNEXUS: running "${[cli, ...args].join(" ")}". ${instruction ?? "You come back here when it ends."}\n\n`);
+      const child = spawn(program.cmd, program.args, { stdio: "inherit", env: program.env, cwd: root });
+      child.once("error", reject);
+      child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${cli} account setup was cancelled or failed`)));
+    }));
+  }
+
+  async function recheck(cli: CliName) {
+    delete ui.models[cli];
+    const list = await accounts();
+    if (!list || ui.screen !== "accounts") return;
+    const now = list.find((a: Account) => a.cli === cli)!;
+    if (ui.previous === "onboarding") {
+      if (ui.agents.some((a) => a.cli === cli && a.status === "Ready")) ui.enabled.add(cli);
+      else ui.enabled.delete(cli);
+    }
+    ui.notice = `${cli}: ${now.state} · ${now.detail}`;
+  }
+
+  function use(cli: CliName, method: LoginMethod) {
+    if (method.args) return task(handOver(cli, method.args, method.instruction).then(() => recheck(cli)));
+    openDialog(ui, `${labels[cli]} · API key`, (key) => {
+      if (method.stdin) return task(sendKey(cli, method.stdin, key).then(() => recheck(cli)));
+      saveKey(cli, method.key!, key);
+      task(recheck(cli));
+    }, undefined, "", false, `${method.key} · ${method.note ?? "stored by " + cli} · shown as dots, never logged`);
+    ui.dialog!.secret = true;
+  }
+
+  function signIn(cli: CliName) {
+    const account = ui.accounts?.find((a) => a.cli === cli);
+    if (account?.state === "not installed") throw new Error(`${cli} is not installed on this computer`);
+    const methods = loginMethods[cli];
+    openDialog(ui, "Sign in · " + labels[cli], (label) => use(cli, methods.find((m) => m.label === label)!),
+      methods.map((m) => m.label), "", false, account ? `Now: ${account.state} · ${account.detail}` : undefined);
+  }
+
+  function signOut(cli: CliName) {
+    const account = ui.accounts?.find((a) => a.cli === cli);
+    if (account?.state === "not installed") throw new Error(`${cli} is not installed on this computer`);
+    const hasKey = !!account?.keys.length;
+    const args = logoutArgs[cli];
+    const native = cli === "kimi" ? "/logout" : cli === "qwen" ? "/auth" : undefined;
+    const localOnly = "Remove only the NEXUS key";
+    const full = native ? "Open " + cli + " for " + native : "Sign out";
+    openDialog(ui, "Sign out · " + labels[cli], (answer) => {
+      if (answer === "Cancel") return;
+      if (answer === localOnly) { removeKeys(cli); task(recheck(cli)); return; }
+      task((async () => {
+        await handOver(cli, args ?? [], native ? `Type ${native} inside ${cli}, then exit to come back.` : undefined);
+        if (hasKey && args) removeKeys(cli);
+        await recheck(cli);
+      })());
+    }, ["Cancel", ...(hasKey ? [localOnly] : []), full], "", false,
+    native ? `Type ${native} in ${cli} to manage the account for the whole computer. NEXUS keys are separate.` :
+      "Sign out affects this agent for the whole computer." + (hasKey ? " It also removes its NEXUS key." : ""));
+  }
+
+  function auth(arg: string, out: boolean) {
+    const cli = arg ? CliName.options.find((c) => c === arg.toLowerCase()) : undefined;
+    if (arg && !cli) throw new Error("Agents: " + CliName.options.join(", "));
+    if (ui.screen !== "accounts") open("accounts");
+    task(accounts().then((list) => {
+      if (ui.screen !== "accounts" || !list || ui.dialog) return;
+      // By default the cursor rests on the first agent that needs signing in.
+      const at = list.findIndex((a) => cli ? a.cli === cli : out ? ["signed in", "configured"].includes(a.state) : a.state === "not signed in");
+      ui.selected = Math.max(0, at);
+      if (cli) return out ? signOut(cli) : signIn(cli);
+      if (out) ui.notice = "Choose an agent and press X to sign it out";
+    }));
+  }
+
+  // ---- reviewing and tidying runs ----
+
+  function check(kind: CheckKind, arg: string) {
+    const current = ui.page;
+    // A check in progress, or one that finished unseen, is shown rather than started again.
+    if (!arg && (current?.busy && checking || current?.unread === kind)) { current.unread = undefined; open("page"); ui.page = current; return; }
+    const run = arg ? findRun(arg) : ui.engine.run && ui.engine.run.status !== "MERGED" ? ui.engine.run : undefined;
+    const ready = ui.agents.filter((a) => a.status === "Ready").map((a) => a.cli);
+    const role = pickReviewer(ui.config, run, ready);
+    const title = `/${kind === "security" ? "security-review" : kind} — ${run ? "run " + run.runId.slice(0, 8) : "uncommitted changes"}`;
+    const start = () => {
+      checking?.abort();
+      const controller = checking = new AbortController();
+      const page: Page = { title, lines: [], busy: `${who(role)} is ${kind === "verify" ? "building and testing" : "reading the change"}…` };
+      show(page);
+      checks++;
+      task(checkChange(kind, role, root, structuredClone(ui.config), store, run, controller.signal)
+        .then((result) => { page.lines = [result.text || "(no findings text)"]; page.title += " · " + result.by; },
+          (error) => { page.lines = [fg("red", (error as Error).message)]; })
+        .finally(() => {
+          checks--;
+          page.busy = undefined;
+          if (ui.page !== page || ui.screen !== "page") {
+            if (controller.signal.aborted) return;
+            page.unread = kind;
+            ui.page = page;
+            ui.notice = `Finished · /${kind === "security" ? "security-review" : kind} shows the result`;
+          }
+        }));
+    };
+    if (kind !== "verify") return start();
+    confirm(ui, "Verify with " + who(role), "Run it",
+      "The agent builds and runs the code in a throwaway checkout, with commands approved automatically. File changes are discarded.", start);
+  }
+
+  /** A one-task plan for something NEXUS should write itself; the operator approves it like any plan. */
+  function writingPlan(goal: string, title: string, paths: string[], prompt: string) {
+    idle();
+    const routing = structuredClone(ui.config);
+    const base = [routing.roles.backend, routing.roles.docs, ...Object.values(routing.roles), routing.planner].find((r) => r && !r.readOnly) ?? routing.planner;
+    routing.roles.maintainer = { ...base, readOnly: false, paths: undefined };
+    const plan: Plan = { tasks: [{ id: title, title: goal.slice(0, 80), role: "maintainer", prompt, paths, dependsOn: [] }] };
+    ctx.setPlan(plan, goal, routing);
+  }
+
+  function diff(arg: string) {
+    const past = arg && arg !== "working" ? findRun(arg) : undefined;
+    const current = !arg && ui.engine.run && ui.engine.run.status !== "MERGED" ? ui.engine.run : undefined;
+    const run: RunRecord | undefined = past ?? current;
+    const page: Page = { title: run ? `/diff — run ${run.runId.slice(0, 8)} (${run.status})` : "/diff — uncommitted changes", lines: ["Reading…"], diff: true };
+    show(page);
+    task((run ? previewDiff(run) : workingDiff(root)).then((text) => {
+      page.lines = text ? text.split("\n").slice(0, 5000) : [run ? "This run has no changes yet." : "Nothing is uncommitted."];
+    }));
+  }
+
+  function resume(arg: string) {
+    if (arg) return ctx.openRun(findRun(arg).runId);
+    open("runs");
+    ui.runs = pastRuns(store, root, ui.archived);
+  }
+
+  function remove(run: RunRecord) {
+    confirm(ui, "Delete run " + run.runId.slice(0, 8), "Delete",
+      `Removes "${clean(runName(store, run.runId) ?? run.goal).slice(0, 60)}" with its kept worktrees and branches. Unmerged work in them is lost.`,
+      () => {
+        idle();
+        task(removeRun(store, run).then(() => {
+          if (ui.engine.run?.runId === run.runId) { ui.engine.run = undefined; ctx.engine.send({ type: "open" }); }
+          if (ui.screen === "runs") { ui.runs = pastRuns(store, root, ui.archived); ui.selected = clamp(ui.selected, ui.runs.length); }
+          ctx.refresh();
+          ui.notice = "Deleted run " + run.runId.slice(0, 8);
+        }));
+      });
+  }
+
+  function rename(run: RunRecord, name: string) {
+    const apply = (value: string) => {
+      renameRun(store, run.runId, value);
+      if (ui.screen === "runs") ui.runs = pastRuns(store, root, ui.archived);
+      ui.notice = value.trim() ? "Named " + value.trim() : "Name removed";
+    };
+    if (name) return apply(name);
+    openDialog(ui, "Name run " + run.runId.slice(0, 8), apply, undefined, runName(store, run.runId) ?? "");
+  }
+
+  function archive(run: RunRecord) {
+    const on = !store.events(run.runId, "archived").at(-1)?.data.on;
+    archiveRun(store, run.runId, on);
+    if (ui.screen === "runs") { ui.runs = pastRuns(store, root, ui.archived); ui.selected = clamp(ui.selected, ui.runs.length); }
+    ui.notice = on ? "Archived · /resume then H shows it" : "Restored from the archive";
+  }
+
+  async function rewind() {
+    idle();
+    const found = await lastMerge(store, root);
+    if (!found) throw new Error("No NEXUS merge on this branch left to revert");
+    confirm(ui, "Rewind · " + clean(found.run.goal).slice(0, 40), "Revert it",
+      `Adds a commit that undoes merge ${found.commit.slice(0, 8)} (run ${found.run.runId.slice(0, 8)}). History is kept.`,
+      () => task(revertMerge(store, found.run, found.commit).then(() => { ui.notice = "Reverted merge " + found.commit.slice(0, 8) + " with a new commit"; })));
+  }
+
+  function stop(arg: string) {
+    if (!ui.engine.busy) throw new Error("Nothing is running");
+    if (arg) return ctx.engine.send({ type: "cancel", taskId: arg });
+    const running = (ui.engine.run?.tasks ?? []).filter((t) => t.status === "RUNNING" || t.status === "WAIT_PERM");
+    openDialog(ui, "Stop agents", (choice) => {
+      if (choice === "Keep running") return;
+      const one = running.find((t) => choice.startsWith(t.id + " · "));
+      ctx.engine.send(one ? { type: "cancel", taskId: one.id } : { type: "cancel" });
+    }, ["Keep running", "Stop all", ...running.map((t) => `${t.id} · ${t.cli} · ${t.title}`)]);
+  }
+
+  function fresh() {
+    checking?.abort();
+    ctx.forgetPlan();
+    ui.page = undefined;
+    open("home");
+    if (!ui.engine.busy) { ui.engine.run = undefined; ui.engine.error = undefined; ctx.engine.send({ type: "open" }); }
+    ui.notice = "Started fresh · the shared memory is kept";
+  }
+
+  // ---- what is on screen, and what is configured ----
+
+  function screenText() {
+    const run = ui.engine.run;
+    if (ui.diffOnly) return ui.diff;
+    if (ui.screen === "page") return ui.page?.lines.join("\n");
+    if (ui.screen === "btw") return ui.aside?.answer;
+    if (ui.screen === "plan") return ui.plan && JSON.stringify(ui.plan, null, 2);
+    if (ui.screen === "logs") return run?.tasks[ui.worker] && ui.logs.get(run.tasks[ui.worker].id)?.values().map((e) => e.raw).join("\n");
+    if (run && (ui.screen === "status" || ui.screen === "merge"))
+      return [`${run.goal} — ${run.status}`, ...run.tasks.map((t) => `${t.id} [${t.status}] ${t.cli}: ${t.title}` + t.files.map((f) => `\n  ${f.path} +${f.added} -${f.removed}`).join(""))].join("\n");
+    return ui.aside?.answer ?? ui.page?.lines.join("\n");
+  }
+
+  async function copy() {
+    const text = screenText();
+    if (!text) throw new Error("There is nothing on screen to copy");
+    const tools = process.platform === "darwin" ? [["pbcopy"]] : process.platform === "win32" ? [["clip"]] : [["wl-copy"], ["xclip", "-selection", "clipboard"]];
+    for (const [command, ...args] of tools) {
+      const done = await new Promise<boolean>((resolve) => {
+        const child = spawn(command, args, { stdio: ["pipe", "ignore", "ignore"] });
+        child.once("error", () => resolve(false));
+        child.once("exit", (code) => resolve(code === 0));
+        child.stdin.on("error", () => {});
+        child.stdin.end(text);
+      });
+      if (done) return void (ui.notice = `Copied ${text.split("\n").length} line(s)`);
+    }
+    throw new Error("No clipboard tool found (pbcopy, wl-copy, xclip or clip)");
+  }
+
+  function permissions() {
+    const allowed = ui.config.permissions?.autoAllowTools ?? [];
+    const change = (next: string[], notice: string) => {
+      const config = structuredClone(ui.config);
+      config.permissions = { autoAllowTools: next };
+      keep(config, notice);
+      permissions();
+    };
+    const recent = store.runs(root, 10).flatMap((r) => store.permissionRequests(r.runId)).slice(0, 30);
+    show({
+      title: "/permissions", hint: "A Allow a tool · X Remove · ↑↓ Scroll · Esc Back",
+      keys: {
+        a: () => openDialog(ui, "Allow without asking", (tool) => { if (tool) change([...new Set([...allowed, tool])], tool + " is allowed"); },
+          ["read", "search", "Read", "Glob", "Grep"], "", true, "A tool name or ACP tool kind, approved without a prompt in every run."),
+        x: () => allowed.length ? openDialog(ui, "Ask again for", (tool) => change(allowed.filter((t) => t !== tool), tool + " asks again"), allowed) : (ui.error = "Nothing is auto-allowed"),
+      },
+      lines: [
+        "ACP read, search and think requests are allowed by default.",
+        "Additional tools allowed without asking: " + (allowed.join(", ") || "none"), "", "What each role may do:",
+        ...[["planner", ui.config.planner] as const, ...Object.entries(ui.config.roles)].map(([name, r]) => "  " + pad(name, 11) + pad(r.cli, 10) +
+          (name === "planner" || r.readOnly ? "read-only" : "may edit its paths") + (r.allowedTools ? " · tools: " + r.allowedTools.join(", ") : "") + (r.autoApprove ? " · approves itself" : "")),
+        "", "Recent decisions in this workspace:",
+        ...(recent.length ? recent.map((p) => `  ${pad(p.decision, 12)} ${p.toolName}  ${p.commandOrPath.replaceAll("\n", " ").slice(0, 80)}`) : ["  none recorded"]),
+        "", '"Allow in this swarm" lasts for one run only.',
+      ],
+    });
+  }
+
+  async function hooks() {
+    const gitHooks = await git(root, "rev-parse", "--git-path", "hooks");
+    const found = discoverHooks(root, gitHooks);
+    show({ title: "/hooks", lines: [
+      "Hooks that will run here. Names only; NEXUS does not change them.", "",
+      ...(found.length ? found.flatMap((h) => [`${h.source}  ·  ${h.where}`, "    " + h.names.join(", ")]) : ["No hooks found."]),
+    ] });
+  }
+
+  async function doctor() {
+    const page: Page = { title: "/doctor", lines: [], busy: "Checking agents, git and storage…" };
+    show(page);
+    try {
+      const [health, warnings] = await Promise.all([checkHealth(store, root, ui.config), reconcile(store, root)]);
+      ui.agents = health.tools;
+      ui.llama = health.llama;
+      page.lines = [health.ok ? "Everything the configured roles need is ready." : "Something needs attention:", "", ...health.lines,
+        ...warnings.map((w) => "[warn] " + w), "", "/login signs agents in."];
+    } finally { page.busy = undefined; }
+  }
+
+  function theme(arg: string) {
+    const apply = (value: string) => {
+      if (value !== "dark" && value !== "light" && value !== "mono") throw new Error("Themes: dark, light, mono");
+      keep({ ...structuredClone(ui.config), theme: value }, "Theme " + value);
+    };
+    if (arg) return apply(arg);
+    openDialog(ui, "Theme · now " + ui.config.theme, apply, ["dark", "light", "mono"], "", false, "mono draws without colour.");
+  }
+
+  function statusline() {
+    const all = ["agents", "worktrees", "slots", "memory", "cpu", "usage"] as const;
+    const shown = ui.config.statusline ?? [...all];
+    openDialog(ui, "Status line", (choice) => {
+      const item = all.find((name) => choice.endsWith(" " + name));
+      if (!item) return;
+      keep({ ...structuredClone(ui.config), statusline: all.filter((name) => (name === item) !== shown.includes(name)) }, "Status line");
+      statusline();
+    }, [...all.map((name) => (shown.includes(name) ? "✓ " : "✗ ") + name), "Done"], "", false, "Enter switches an item on or off.");
+  }
+
+  function keymap() {
+    const bound = Object.entries(ui.config.keys);
+    const change = (keys: Config["keys"], notice: string) => { keep({ ...structuredClone(ui.config), keys }, notice); keymap(); };
+    show({
+      title: "/keymap", hint: "A Add a shortcut · X Remove · ↑↓ Scroll · Esc Back",
+      keys: {
+        a: () => openDialog(ui, "New shortcut", (key) => openDialog(ui, key + " runs", (text) => {
+          if (!commands.some(([name]) => text.split(" ")[0] === "/" + name)) throw new Error("Choose a / command");
+          change({ ...ui.config.keys, [key]: text }, `${key} runs ${text}`);
+        }, commands.map(([name]) => "/" + name), "", true, "Press Tab to add arguments after the name."),
+          [..."bfgklnopqrtvxyz"].map((k) => "ctrl+" + k)),
+        x: () => bound.length ? openDialog(ui, "Remove shortcut", (key) => change(Object.fromEntries(bound.filter(([k]) => k !== key)), key + " removed"), bound.map(([k]) => k))
+          : (ui.error = "You have no shortcuts of your own"),
+      },
+      lines: [
+        "Built in:", "  Shift+Tab        switch plan / accept edits / auto", "  Tab              complete a command or @path",
+        "  Shift+Enter      new line (also Ctrl+J)", "  Ctrl+C           interrupt; twice to exit", "  Ctrl+D           exit from an empty prompt",
+        "  Ctrl+A / Ctrl+E  start / end of line", "  Ctrl+U / Ctrl+W  clear line / delete word", "  Ctrl+S           save settings", "",
+        "Yours:", ...(bound.length ? bound.map(([k, v]) => "  " + pad(k, 17) + v) : ["  none — press A to add one"]),
+      ],
+    });
+  }
+
+  /** Returns false for a command this module does not own. */
+  function command(verb: string, arg: string) {
+    switch (verb) {
+      case "/login": auth(arg, false); break;
+      case "/logout": auth(arg, true); break;
+      case "/review":
+      case "/code-review": check("review", arg); break;
+      case "/security-review": check("security", arg); break;
+      case "/verify": check("verify", arg); break;
+      case "/simplify": {
+        const run = findRun(arg);
+        if (run.status !== "MERGED") throw new Error("Merge the run first (/merge), then /simplify it");
+        const files = [...new Set(run.tasks.flatMap((t) => t.files.map((f) => f.path)))].slice(0, 100);
+        if (!files.length) throw new Error("That run changed no files");
+        writingPlan("Simplify: " + run.goal, "simplify", files, "Simplify the recently changed code in these files without changing behaviour: remove duplication, " +
+          "dead code and needless abstraction, and reuse what the repository already has. Run the existing tests if there are any.\n\n" + files.join("\n"));
+        break;
+      }
+      case "/init":
+        writingPlan("Write AGENTS.md and CLAUDE.md for this repository", "init", ["AGENTS.md", "CLAUDE.md"],
+          "Study this repository and write AGENTS.md: how to install, build and test (including one test), and the architecture a newcomer " +
+          "cannot guess from file names. Keep it short and factual. CLAUDE.md should point to the same guidance. If either file exists, improve " +
+          "it and keep what is there. Both files must contain this block verbatim:\n\n" + MEMORY_BLOCK);
+        break;
+      case "/diff": diff(arg); break;
+      case "/resume": resume(arg); break;
+      case "/rename": rename(findRun(""), arg); break;
+      case "/archive": archive(findRun(arg)); break;
+      case "/delete": idle(); remove(findRun(arg)); break;
+      case "/rewind": task(rewind()); break;
+      case "/stop": stop(arg); break;
+      case "/clear":
+      case "/new": fresh(); break;
+      case "/copy": task(copy()); break;
+      case "/permissions": permissions(); break;
+      case "/hooks": task(hooks()); break;
+      case "/doctor": task(doctor()); break;
+      case "/theme": theme(arg); break;
+      case "/statusline": statusline(); break;
+      case "/keymap":
+      case "/keybindings": keymap(); break;
+      default: return false;
+    }
+    return true;
+  }
+
+  function key(press: Press, delta: number) {
+    if (ui.screen === "accounts") {
+      const list = ui.accounts;
+      if (press.name === "r") task(accounts());
+      if (!list) return;
+      if (delta) ui.selected = clamp(ui.selected + Math.sign(delta), list.length);
+      if (press.name === "return") signIn(list[ui.selected].cli);
+      if (press.name === "x") signOut(list[ui.selected].cli);
+    } else if (ui.screen === "runs") {
+      if (press.name === "h") { ui.archived = !ui.archived; ui.runs = pastRuns(store, root, ui.archived); ui.selected = 0; return; }
+      const list = ui.runs ?? [];
+      if (delta) ui.selected = clamp(ui.selected + Math.sign(delta), list.length);
+      const past = list[ui.selected];
+      if (!past) return;
+      if (press.name === "return") ctx.openRun(past.runId);
+      if (press.name === "r") rename(findRun(past.runId), "");
+      if (press.name === "a") archive(findRun(past.runId));
+      if (press.name === "d") { idle(); remove(findRun(past.runId)); }
+    } else if (ui.screen === "page") {
+      if (delta) ui.scroll = Math.max(0, ui.scroll + delta);
+      ui.page?.keys?.[press.name ?? ""]?.();
+    }
+  }
+
+  /** Leaving a page whose agent is still working stops that agent. */
+  function escape() {
+    if (ui.screen === "accounts") scan++;
+    if (ui.screen === "page" && ui.page?.busy && checking) { checking.abort(); ui.page = undefined; }
+  }
+
+  return { command, key, escape, working: () => checks > 0 || ui.screen === "accounts" && !ui.accounts || !!ui.page?.busy, close: () => checking?.abort() };
+}

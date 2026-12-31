@@ -1,0 +1,9 @@
+{"type": "user", "tool_use_result": {"task": {"id": "1", "subject": "Create a.txt", "description": "Create a.txt containing its own name"}}}
+{"type": "user", "tool_use_result": {"task": {"id": "2", "subject": "Create b.txt", "description": "Create b.txt containing its own name"}}}
+{"type": "user", "tool_use_result": {"task": {"id": "3", "subject": "Create c.txt", "description": "Create c.txt containing its own name"}}}
+{"type": "user", "tool_use_result": {"success": true, "taskId": "1", "updatedFields": ["status"], "statusChange": {"from": "pending", "to": "in_progress"}}}
+{"type": "user", "tool_use_result": {"success": true, "taskId": "1", "updatedFields": ["status"], "statusChange": {"from": "in_progress", "to": "completed"}}}
+{"type": "user", "tool_use_result": {"success": true, "taskId": "2", "updatedFields": ["status"], "statusChange": {"from": "pending", "to": "in_progress"}}}
+{"type": "user", "tool_use_result": {"success": true, "taskId": "2", "updatedFields": ["status"], "statusChange": {"from": "in_progress", "to": "completed"}}}
+{"type": "user", "tool_use_result": {"success": true, "taskId": "3", "updatedFields": ["status"], "statusChange": {"from": "pending", "to": "in_progress"}}}
+{"type": "user", "tool_use_result": {"success": true, "taskId": "3", "updatedFields": ["status"], "statusChange": {"from": "in_progress", "to": "completed"}}}

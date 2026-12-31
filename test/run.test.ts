@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -64,4 +64,44 @@ test("an out-of-bounds edit blocks the merge and cancels dependents", async () =
   expect(report.merged).toBe(false);
   expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("hi\n");
   expect(existsSync(join(repo, "b"))).toBe(false);
+});
+
+test("worktrees get the ignored files they need, never anything git would commit", async () => {
+  writeFileSync(join(repo, ".gitignore"), ".env*\nnode_modules/\n");
+  git("add", ".gitignore"); git("commit", "-qm", "ignore");
+  writeFileSync(join(repo, ".env.local"), "KEY=1\n");
+  writeFileSync(join(repo, "local.txt"), "not ignored\n");
+  mkdirSync(join(repo, "node_modules"));
+  writeFileSync(join(repo, "node_modules/dep"), "dep\n");
+  const sourceOnly = "git -C \"$PWD\" status --porcelain >/dev/null";
+  git("stash", "push", "-u", "--", "local.txt"); git("stash", "drop", "-q");
+  const report = await runPlan({
+    repo, goal: "test", logDir: logs, merge: true, store: new Store(":memory:"),
+    plan: { tasks: [{ id: "a", title: "a", role: "backend", dependsOn: [], paths: ["a/**"],
+      prompt: `${sourceOnly} && mkdir a && cat .env.local node_modules/dep > a/f` }] },
+    config: Config.parse({ bootstrapCopy: [".env*"], bootstrapLink: ["node_modules"] }), adapters: { claude: fake },
+  });
+  expect(report.error).toBeUndefined();
+  expect(readFileSync(join(repo, "a/f"), "utf8")).toBe("KEY=1\ndep\n");
+  expect(git("ls-files")).toBe(".gitignore\nREADME.md\na/f"); // neither the secret nor the link was committed
+  expect(readFileSync(join(repo, "node_modules/dep"), "utf8")).toBe("dep\n"); // removing the worktree left the source alone
+});
+
+test("worktrees get the ignored files they need, never anything git would commit", async () => {
+  writeFileSync(join(repo, ".gitignore"), ".env*\nnode_modules/\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "ignore");
+  writeFileSync(join(repo, ".env.local"), "KEY=1\n");
+  mkdirSync(join(repo, "node_modules"));
+  writeFileSync(join(repo, "node_modules/dep"), "dep\n");
+  const report = await runPlan({
+    repo, goal: "test", logDir: logs, merge: true, store: new Store(":memory:"),
+    plan: { tasks: [{ id: "a", title: "a", role: "backend", dependsOn: [], paths: ["a/**"],
+      prompt: "mkdir a && cat .env.local node_modules/dep > a/f" }] },
+    config: Config.parse({ bootstrapCopy: [".env*"], bootstrapLink: ["node_modules"] }), adapters: { claude: fake },
+  });
+  expect(report.error).toBeUndefined();
+  expect(readFileSync(join(repo, "a/f"), "utf8")).toBe("KEY=1\ndep\n");
+  expect(git("ls-files")).toBe(".gitignore\nREADME.md\na/f"); // neither the secret nor the link was committed
+  expect(readFileSync(join(repo, "node_modules/dep"), "utf8")).toBe("dep\n"); // removing the worktree left the source alone
 });

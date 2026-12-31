@@ -1,37 +1,52 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent } from "@nexus/protocol";
 import type { AgentAdapter } from "./index.ts";
+import { codexMcp } from "./mcp.ts";
+import { runMcp } from "./proc.ts";
 
 const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit/i;
 const failure = (message: string): AgentEvent => ({ type: "error", message, rateLimited: RATE_LIMIT.test(message) });
 
 // `codex exec --output-schema` takes a file path, not inline JSON. One temp file
-// per planner run, removed on the next write and on process exit.
-let lastSchema: string | undefined;
+// per planner run. Concurrent planners must not remove one another's files.
+const schemas = new Set<string>();
 function schemaFile(schema: object): string {
-  if (lastSchema && existsSync(lastSchema)) { try { unlinkSync(lastSchema); } catch { /* raced */ } }
-  lastSchema = join(tmpdir(), `nexus-codex-schema-${randomUUID()}.json`);
-  writeFileSync(lastSchema, JSON.stringify(schema));
-  return lastSchema;
+  const path = join(tmpdir(), `nexus-codex-schema-${randomUUID()}.json`);
+  writeFileSync(path, JSON.stringify(schema), { mode: 0o600, flag: "wx" });
+  schemas.add(path);
+  return path;
 }
-process.once("exit", () => { if (lastSchema) { try { unlinkSync(lastSchema); } catch { /* gone */ } } });
+function removeSchema(path: string) {
+  if (!schemas.delete(path)) return;
+  try { unlinkSync(path); } catch { /* already removed */ }
+}
+process.once("exit", () => { for (const path of schemas) removeSchema(path); });
 
 export const codex: AgentAdapter = {
   cli: "codex",
-  command({ prompt, role, jsonSchema }) {
+  command(request) {
+    const { prompt, role, jsonSchema, autoCompact } = request;
     // `codex exec` is non-interactive: approval requests are rejected immediately
     // (spec 2.4), so the sandbox does the guarding and nobody is ever asked.
     // --full-auto is gone; --sandbox is its replacement (CLAUDE.md traps).
     const args = ["exec", "--json", "--color", "never", "--ephemeral", "-c", "approval_policy=never",
-      "--sandbox", jsonSchema ? "read-only" : "workspace-write"];
+      "--sandbox", jsonSchema || role.readOnly ? "read-only" : "workspace-write"];
     if (role.model) args.push("-m", role.model);
-    if (jsonSchema) args.push("--output-schema", schemaFile(jsonSchema));
-    return { cmd: "codex", args, stdin: prompt }; // prompt via stdin avoids shell quoting
+    if (role.effort) args.push("-c", `model_reasoning_effort="${role.effort}"`);
+    if (typeof autoCompact === "number") args.push("-c", `model_auto_compact_token_limit=${autoCompact}`);
+    if (!jsonSchema) args.push(...codexMcp(runMcp("codex", request)).args);
+    const path = jsonSchema && schemaFile(jsonSchema);
+    if (path) args.push("--output-schema", path);
+    return { cmd: "codex", args, stdin: prompt, cleanup: path ? () => removeSchema(path) : undefined };
   },
   parse(m) {
+    // TodoListItem of the codex exec event stream; codex 0.180 did not offer the plan tool headless.
+    if (m.item?.type === "todo_list" && /^item\.(started|updated|completed)$/.test(m.type))
+      return [{ type: "plan", replace: true, steps: (m.item.items ?? []).map((t: any, i: number) =>
+        ({ id: String(i), title: t.text, status: t.completed ? "completed" : "pending" })) }];
     if (m.type === "item.completed") {
       const item = m.item ?? {};
       if (item.type === "agent_message") return [{ type: "text", text: item.text ?? "" }];

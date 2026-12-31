@@ -1,101 +1,296 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import type { AgentEvent, PermissionDecision, PermissionRequest, TaskSpec, TaskStatus } from "@nexus/protocol";
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import {
+  Config, type AgentEvent, type CliName, type FileStat, type PermissionDecision, type PermissionRequest,
+  type RoleConfig, type RunRecord, type RunStatus, type TaskSpec, type TaskStatus,
+} from "@nexus/protocol";
+import { redact } from "./config.ts";
+import { migrate } from "./schema.ts";
+import { loadRun, type TreeRow } from "./runs.ts";
+import { localSavings, summarizeUsage } from "./usage.ts";
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, repo_root TEXT, base_branch TEXT, goal TEXT, status TEXT, created_at INTEGER, finished_at INTEGER);
-CREATE TABLE IF NOT EXISTS tasks (run_id TEXT REFERENCES runs, task_id TEXT, title TEXT, role TEXT, status TEXT, error TEXT, updated_at INTEGER, PRIMARY KEY (run_id, task_id));
-CREATE TABLE IF NOT EXISTS usage_events (id INTEGER PRIMARY KEY, ts_ms INTEGER, cli TEXT, model TEXT, run_id TEXT, task_id TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost_usd REAL);
-CREATE INDEX IF NOT EXISTS usage_ts ON usage_events (ts_ms);
-CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, run_id TEXT, task_id TEXT, author TEXT, content TEXT);
-CREATE INDEX IF NOT EXISTS memory_ts ON memory (ts_ms);
-CREATE TABLE IF NOT EXISTS permission_requests (req_id TEXT PRIMARY KEY, run_id TEXT, task_id TEXT, tool_name TEXT, command_or_path TEXT, decision TEXT, decided_at INTEGER);
-CREATE INDEX IF NOT EXISTS permission_run ON permission_requests (run_id);
-`;
+export * from "./config.ts";
+export * from "./usage.ts";
+export type { TreeRow } from "./runs.ts";
+export { testCounts } from "./runs.ts";
 
-/** One row of the single shared memory every agent reads and writes. */
 export interface MemoryRow { tsMs: number; runId: string; taskId: string; author: string; content: string }
 
+/** Run ownership is checkout-specific. Only memory is shared with all linked Git worktrees. */
+export function memoryRoot(root: string) {
+  try {
+    const pointer = join(root, ".git");
+    const marker = lstatSync(pointer);
+    if (!marker.isFile() || marker.size > 8192) return root;
+    const target = readFileSync(pointer, "utf8").trim().match(/^gitdir: (.+)$/)?.[1];
+    if (!target) return root;
+    const gitDir = resolve(root, target);
+    const common = realpathSync(resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim()));
+    return basename(common) === ".git" ? dirname(common) : common;
+  } catch { return root; } // Non-Git or a submodule with a separate gitdir.
+}
+
 export class Store {
-  db: DatabaseSync;
+  readonly db: DatabaseSync;
+  readonly directory?: string;
+  private statements = new Map<string, StatementSync>();
+  private scopes = new Map<string, string>();
+
+  private scope(root: string) {
+    if (!this.scopes.has(root)) this.scopes.set(root, memoryRoot(root));
+    return this.scopes.get(root)!;
+  }
 
   constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    if (path !== ":memory:") {
+      this.directory = dirname(resolve(path));
+      mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    }
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;" + SCHEMA);
+    migrate(this.db);
   }
 
-  createRun(runId: string, repo: string, base: string, goal: string, tasks: TaskSpec[]) {
-    this.db.prepare("INSERT INTO runs VALUES (?,?,?,?,'RUNNING',?,NULL)").run(runId, repo, base, goal, Date.now());
-    const insert = this.db.prepare("INSERT INTO tasks VALUES (?,?,?,?,'PENDING',NULL,?)");
-    for (const t of tasks) insert.run(runId, t.id, t.title, t.role, Date.now());
+  close() { this.db.close(); }
+
+  private sql(query: string) {
+    if (!this.statements.has(query)) this.statements.set(query, this.db.prepare(query));
+    return this.statements.get(query)!;
   }
 
-  finishRun(runId: string, status: string) {
-    this.db.prepare("UPDATE runs SET status=?, finished_at=? WHERE run_id=?").run(status, Date.now(), runId);
-  }
-
-  setStatus(runId: string, taskId: string, status: TaskStatus, error: string | null = null) {
-    this.db.prepare("UPDATE tasks SET status=?, error=?, updated_at=? WHERE run_id=? AND task_id=?")
-      .run(status, error, Date.now(), runId, taskId);
-  }
-
-  /** Atomic claim: a single conditional UPDATE, never SELECT then UPDATE. */
-  claim(runId: string, taskId: string): boolean {
+  private transaction<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const row = this.db.prepare(
-        "UPDATE tasks SET status='RUNNING', updated_at=? WHERE run_id=? AND task_id=? AND status IN ('PENDING','WAIT_DEP','WAIT_SLOT') RETURNING task_id",
-      ).get(Date.now(), runId, taskId);
+      const result = fn();
       this.db.exec("COMMIT");
-      return row !== undefined;
+      return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
   }
 
-  addUsage(cli: string, model: string | undefined, runId: string, taskId: string, u: Extract<AgentEvent, { type: "usage" }>) {
-    this.db.prepare("INSERT INTO usage_events VALUES (NULL,?,?,?,?,?,?,?,?,?,?)").run(
-      Date.now(), cli, model ?? null, runId, taskId,
-      u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens, u.costUsd ?? null,
-    );
+  createRun(runId: string, repo: string, base: string, goal: string, tasks: TaskSpec[],
+    config: Config = Config.parse({}), baseCommit = "", integration = "") {
+    this.transaction(() => {
+      this.sql(`INSERT INTO runs (run_id, repo_root, base_branch, goal, status, created_at, owner_pid,
+        base_commit, head, integration, config_json, tests, planner_cli, planner_model)
+        VALUES (?,?,?,?,'RUNNING',?,?,?,?,?,?,?,?,?)`)
+        .run(runId, repo, base, redact(goal), Date.now(), process.pid, baseCommit, baseCommit, integration,
+          JSON.stringify(config), config.testCommand ? "pending" : "unconfigured", config.planner.cli, config.planner.model ?? null);
+      const insert = this.sql(`INSERT INTO tasks (run_id,task_id,title,role,status,updated_at,prompt,allowed_paths_json,
+        depends_on_json,assigned_cli,assigned_model) VALUES (?,?,?,?,'PENDING',?,?,?,?,?,?)`);
+      for (const t of tasks) {
+        const role = config.roles[t.role];
+        insert.run(runId, t.id, redact(t.title), t.role, Date.now(), redact(t.prompt), JSON.stringify(t.paths),
+          JSON.stringify(t.dependsOn), role?.cli ?? null, role?.model ?? null);
+      }
+      this.event(runId, "*", "run", { status: "RUNNING" });
+      if (integration) this.trackTree(runId, "*", repo, integration, `nexus/${runId}/integration`, baseCommit);
+    });
+  }
+
+  run(runId: string) { return loadRun(this.db, runId); }
+
+  latest(root: string) {
+    const row = this.sql("SELECT run_id FROM runs WHERE repo_root=? AND config_json IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1").get(root);
+    return row ? this.run(String(row.run_id)) : undefined;
+  }
+
+  /** Past runs of a workspace, newest first. */
+  runs(root: string, limit = 100) {
+    return this.sql(`SELECT run_id runId, goal, status, created_at createdAt FROM runs
+      WHERE repo_root=? AND config_json IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(root, limit)
+      .map((r) => ({ runId: String(r.runId), goal: String(r.goal), status: r.status as RunStatus, createdAt: Number(r.createdAt) }));
+  }
+
+  /** Removes a run's records. Usage totals and shared memory stay. */
+  forget(runId: string) {
+    this.transaction(() => {
+      for (const table of ["events", "tasks", "worktrees", "permission_requests", "runs"])
+        this.sql(`DELETE FROM ${table} WHERE run_id=?`).run(runId);
+    });
+  }
+
+  unfinished(root: string) {
+    return this.sql("SELECT run_id FROM runs WHERE repo_root=? AND status IN ('RUNNING','REVIEWING') AND config_json IS NOT NULL")
+      .all(root).map((r) => this.run(String(r.run_id))!);
+  }
+
+  /** A second attached client cannot merge, retest or retry a run already being operated on. */
+  takeRun(runId: string, previous: RunStatus, status: "RUNNING" | "REVIEWING") {
+    const row = this.sql("UPDATE runs SET status=?, owner_pid=?, finished_at=NULL WHERE run_id=? AND status=? RETURNING run_id")
+      .get(status, process.pid, runId, previous);
+    if (!row) throw new Error("Another operator has already updated this run");
+  }
+
+  finishRun(runId: string, status: RunStatus, error?: string) {
+    this.sql("UPDATE runs SET status=?, error=?, finished_at=? WHERE run_id=?")
+      .run(status, error ? redact(error) : null, Date.now(), runId);
+    this.event(runId, "*", "run", { status, error });
+  }
+
+  tests(runId: string, result: RunRecord["tests"]) {
+    this.sql("UPDATE runs SET tests=? WHERE run_id=?").run(result, runId);
+    this.event(runId, "*", "tests", { result });
+  }
+
+  event(runId: string, taskId: string, kind: string, data: unknown) {
+    this.sql("INSERT INTO events(run_id,task_id,ts_ms,kind,payload_json) VALUES (?,?,?,?,?)")
+      .run(runId, taskId, Date.now(), kind, JSON.stringify(data, (_, v) => typeof v === "string" ? redact(v) : v));
+  }
+
+  setStatus(runId: string, taskId: string, status: TaskStatus, detail: string | null = null) {
+    this.sql("UPDATE tasks SET status=?, error=?, updated_at=? WHERE run_id=? AND task_id=?")
+      .run(status, detail ? redact(detail) : null, Date.now(), runId, taskId);
+    this.event(runId, taskId, "status", { status, detail });
+  }
+
+  /** Claim with one conditional update. Do not split this into a read and a write. */
+  claim(runId: string, taskId: string): boolean {
+    return this.transaction(() => {
+      const now = Date.now();
+      return !!this.sql(`UPDATE tasks SET status='RUNNING', updated_at=?, started_at=?
+        WHERE run_id=? AND task_id=? AND status IN ('PENDING','WAIT_DEP','WAIT_SLOT') RETURNING task_id`).get(now, now, runId, taskId);
+    });
+  }
+
+  assign(runId: string, taskId: string, role: RoleConfig) {
+    this.sql("UPDATE tasks SET assigned_cli=?,assigned_model=? WHERE run_id=? AND task_id=?")
+      .run(role.cli, role.model ?? null, runId, taskId);
+    this.event(runId, taskId, "agent", { cli: role.cli, model: role.model, effort: role.effort });
+  }
+
+  /** The run's audit trail, oldest first. */
+  events(runId: string, kind?: string) {
+    const rows = this.sql("SELECT task_id taskId, ts_ms tsMs, kind, payload_json data FROM events WHERE run_id=? ORDER BY seq").all(runId);
+    return rows.filter((r) => !kind || r.kind === kind).map((r) => ({
+      taskId: String(r.taskId), tsMs: Number(r.tsMs), kind: String(r.kind), data: JSON.parse(String(r.data)) as any,
+    }));
+  }
+
+  processInfo(runId: string, taskId: string, pid: number | null, code: number | null = null) {
+    this.sql("UPDATE tasks SET pid=?,exit_code=? WHERE run_id=? AND task_id=?").run(pid, code, runId, taskId);
+  }
+
+  trackTree(runId: string, taskId: string, root: string, path: string, branch: string, from: string) {
+    this.sql("INSERT INTO worktrees VALUES (?,?,?,?,?,?,'ACTIVE')").run(path, runId, taskId, branch, root, from);
+    if (taskId !== "*") this.sql(`UPDATE tasks SET worktree_path=?,branch_name=?,base_commit=?,files_json=NULL,
+      commit_id=NULL WHERE run_id=? AND task_id=?`).run(path, branch, from, runId, taskId);
+  }
+
+  recordDiff(runId: string, taskId: string, commit: string, files: FileStat[]) {
+    this.sql("UPDATE tasks SET commit_id=?,files_json=? WHERE run_id=? AND task_id=?").run(commit, JSON.stringify(files), runId, taskId);
+  }
+
+  integrated(runId: string, taskId: string, head: string) {
+    this.transaction(() => {
+      this.sql("UPDATE runs SET head=? WHERE run_id=?").run(head, runId);
+      this.setStatus(runId, taskId, "DONE");
+      this.event(runId, taskId, "integrated", { head });
+    });
+  }
+
+  /** The operator accepted a quarantined task; its commit is now part of the integration branch. */
+  approve(runId: string, taskId: string, head: string, detail: string) {
+    this.transaction(() => {
+      this.sql("UPDATE runs SET head=?, error=NULL WHERE run_id=?").run(head, runId);
+      this.sql("UPDATE tasks SET approved=1 WHERE run_id=? AND task_id=?").run(runId, taskId);
+      this.setStatus(runId, taskId, "DONE", detail);
+      this.event(runId, taskId, "approved", { head, detail });
+    });
+  }
+
+  treeState(path: string, state: TreeRow["state"]) {
+    this.sql("UPDATE worktrees SET state=? WHERE worktree_path=?").run(state, path);
+  }
+
+  trees(root: string): TreeRow[] {
+    return this.sql(`SELECT worktree_path path, branch_name branch, repo_root root, task_id taskId, run_id runId, state
+      FROM worktrees WHERE repo_root=? AND state!='REMOVED' ORDER BY rowid`).all(root) as unknown as TreeRow[];
+  }
+
+  workerAt(path: string) {
+    return this.sql(`SELECT w.repo_root root, w.run_id runId, w.task_id taskId, t.assigned_cli author, t.status
+      FROM worktrees w JOIN tasks t ON w.run_id=t.run_id AND w.task_id=t.task_id WHERE w.worktree_path=?`)
+      .get(path) as { root: string; runId: string; taskId: string; author: string; status: TaskStatus } | undefined;
+  }
+
+  addUsage(cli: string, model: string | undefined, runId: string, taskId: string, u: Extract<AgentEvent, { type: "usage" }>, ts = Date.now()) {
+    this.sql(`INSERT INTO usage_events(ts_ms,cli,model,run_id,task_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(ts, cli, model ?? null, runId, taskId, u.inputTokens,
+        u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens, u.costUsd ?? null);
+  }
+
+  addRateLimit(cli: CliName, model: string | undefined, runId: string, taskId: string) {
+    this.sql("INSERT INTO usage_events(ts_ms,cli,model,run_id,task_id,is_rate_limit_error) VALUES (?,?,?,?,?,1)")
+      .run(Date.now(), cli, model ?? null, runId, taskId);
+  }
+
+  quota(cli: CliName, e: Extract<AgentEvent, { type: "quota" }>) {
+    if (!Number.isFinite(e.utilization) || !Number.isFinite(e.resetsAt)) return;
+    this.sql("INSERT OR REPLACE INTO quota VALUES (?,?,?,?,?)")
+      .run(cli, e.window, e.utilization, e.resetsAt < 1e12 ? e.resetsAt * 1000 : e.resetsAt, Date.now());
   }
 
   usageSince(sinceMs: number) {
-    return this.db.prepare(
-      "SELECT cli, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cost_usd) AS cost FROM usage_events WHERE ts_ms >= ? GROUP BY cli",
-    ).all(sinceMs);
+    return this.sql(`SELECT cli, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cost_usd) AS cost
+      FROM usage_events WHERE ts_ms >= ? AND is_rate_limit_error=0 GROUP BY cli`).all(sinceMs);
   }
 
-  /** Appends to the one shared memory; every worker and planner sees the same ledger. */
-  addMemory(runId: string, taskId: string, author: string, content: string) {
-    this.db.prepare("INSERT INTO memory VALUES (NULL,?,?,?,?,?)").run(Date.now(), runId, taskId, author, content.slice(0, 600));
+  usage(include: CliName[] = [], now = Date.now()) { return summarizeUsage(this.db, now, include); }
+  savings(now = Date.now()) { return localSavings(this.db, now); }
+
+  /** Keep metered attempts separate even if a different provider finished the task. */
+  runUsage(runId: string) {
+    return this.sql(`SELECT task_id AS taskId,cli,model,SUM(input_tokens) AS input,SUM(output_tokens) AS output,
+      SUM(cost_usd) AS cost,COUNT(cost_usd)<COUNT(*) AS partial FROM usage_events
+      WHERE run_id=? AND is_rate_limit_error=0 GROUP BY task_id,cli,model`).all(runId) as unknown as Array<{
+        taskId: string; cli: CliName; model: string | null; input: number; output: number; cost: number | null; partial: number;
+      }>;
   }
 
-  /** Newest `limit` entries, oldest first, ready to paste into a prompt. */
-  recentMemory(limit = 40): MemoryRow[] {
-    const rows = this.db.prepare(
-      "SELECT ts_ms, run_id, task_id, author, content FROM memory ORDER BY id DESC LIMIT ?",
-    ).all(limit) as Array<{ ts_ms: number; run_id: string; task_id: string; author: string; content: string }>;
-    return rows.reverse().map((r) => ({ tsMs: r.ts_ms, runId: r.run_id, taskId: r.task_id, author: r.author, content: r.content }));
+  /** The same ledger follows the worker into its worktree and back across runs. */
+  addMemory(runId: string, taskId: string, author: string, content: string, repo?: string) {
+    const root = repo ?? this.sql("SELECT repo_root FROM runs WHERE run_id=?").get(runId)?.repo_root as string | undefined;
+    this.sql(`INSERT INTO memory(ts_ms,run_id,task_id,author,content,repo_root)
+      VALUES (?,?,?,?,?,?)`)
+      .run(Date.now(), runId, taskId, author, redact(content).replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 600), root ? this.scope(root) : null);
   }
 
-  /** Audit trail: a cooperative permission request arrives as PENDING (spec §2.3). */
+  recentMemory(limit = 40, root?: string): MemoryRow[] {
+    const cols = "SELECT ts_ms tsMs,run_id runId,task_id taskId,author,content FROM memory";
+    const rows = root === undefined
+      ? this.sql(cols + " ORDER BY id DESC LIMIT ?").all(limit)
+      : this.sql(cols + " WHERE repo_root=? ORDER BY id DESC LIMIT ?").all(this.scope(root), limit);
+    return rows.reverse() as unknown as MemoryRow[];
+  }
+
+  runMemory(run: RunRecord) {
+    return this.sql(`SELECT ts_ms tsMs,run_id runId,task_id taskId,author,content FROM memory
+      WHERE repo_root=? AND (run_id=? OR (run_id='manual' AND ts_ms BETWEEN ? AND ?)) ORDER BY id`)
+      .all(this.scope(run.root), run.runId, run.createdAt, run.finishedAt ?? Date.now()) as unknown as MemoryRow[];
+  }
+
+  handoff(runId: string, taskId: string) {
+    return this.sql("SELECT content FROM memory WHERE run_id=? AND task_id=? ORDER BY id DESC LIMIT 1")
+      .get(runId, taskId)?.content as string | undefined;
+  }
+
+  /** Audit trail: a cooperative permission request arrives as PENDING. */
   recordPermission(runId: string, taskId: string, request: PermissionRequest) {
-    this.db.prepare("INSERT OR REPLACE INTO permission_requests VALUES (?,?,?,?,?, 'PENDING', NULL)")
-      .run(request.reqId, runId, taskId, request.toolName, request.commandOrPath.slice(0, 500));
+    this.sql("INSERT INTO permission_requests VALUES (?,?,?,?,?, 'PENDING', NULL)")
+      .run(request.reqId, runId, taskId, request.toolName, redact(request.commandOrPath).slice(0, 4096));
   }
 
   /** Closes the audit row with the operator's decision and timestamp. */
   decidePermission(reqId: string, decision: PermissionDecision) {
-    this.db.prepare("UPDATE permission_requests SET decision=?, decided_at=? WHERE req_id=?")
+    this.sql("UPDATE permission_requests SET decision=?, decided_at=? WHERE req_id=? AND decision='PENDING'")
       .run(decision, Date.now(), reqId);
   }
 
   permissionRequests(runId: string): Array<PermissionRequest & { taskId: string; decision: PermissionDecision; decidedAt: number | null }> {
-    const rows = this.db.prepare(
+    const rows = this.sql(
       "SELECT req_id, task_id, tool_name, command_or_path, decision, decided_at FROM permission_requests WHERE run_id=? ORDER BY rowid",
     ).all(runId) as Array<{ req_id: string; task_id: string; tool_name: string; command_or_path: string; decision: string; decided_at: number | null }>;
     return rows.map((r) => ({

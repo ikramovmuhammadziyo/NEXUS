@@ -1,0 +1,102 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { adapters, lendSkills, localProvider, runAcpAgent, runAgent, sharedSkills, type AgentAdapter } from "@nexus/adapters";
+import type { AgentEvent, CliName, Config, RoleConfig, RunRecord } from "@nexus/protocol";
+import { redact, type Store } from "@nexus/storage";
+import { bootstrapFiles } from "./bootstrap.ts";
+import { runCommand } from "./command.ts";
+import { applyInCheckout, ensureWorktreeDirectory, exclude, git, gitNoHooks, inspectRepo, workingPatch } from "./git.ts";
+import { standInRole, who } from "./handover.ts";
+import { sharedMemory } from "./memory.ts";
+
+interface SideJob {
+  role: RoleConfig;
+  prompt: string;
+  run?: RunRecord;
+  working?: Awaited<ReturnType<typeof workingPatch>>;
+  /** The agent may run commands. Whatever it changes is thrown away with the checkout. */
+  write?: boolean;
+}
+
+/** One agent in a throwaway checkout beside the swarm: no worker slot, nothing merged. */
+async function sideRun(job: SideJob, repo: string, config: Config, store: Store, signal?: AbortSignal, adapter?: AgentAdapter) {
+  const role = { ...job.role, readOnly: !job.write, autoApprove: false, ...(job.write ? { allowedTools: undefined } : {}) };
+  if (config.enabledAgents && !config.enabledAgents.includes(role.cli)) throw new Error(`${role.cli} is disabled`);
+  const { root } = await inspectRepo(repo);
+  const id = "side-" + randomUUID().slice(0, 8);
+  const cwd = join(root, ".worktrees", id);
+  ensureWorktreeDirectory(root);
+  await exclude(root, "/.worktrees/");
+  // The run's staged head, so finished tasks are visible before they are merged.
+  signal?.throwIfAborted();
+  await gitNoHooks(root, "worktree", "add", "--detach", cwd, job.run?.head ?? job.working?.base ?? "HEAD");
+  try {
+    if (job.working) await applyInCheckout(cwd, job.working.patch);
+    if (job.write) {
+      await bootstrapFiles(root, cwd, config);
+      if (config.bootstrapCommand) await runCommand(config.bootstrapCommand, cwd, config.taskTimeoutMs, signal ?? new AbortController().signal);
+    }
+    const local = localProvider(role, config.llamaEndpoint);
+    const request = {
+      cwd, role, local, signal, timeoutMs: config.taskTimeoutMs, dataDir: store.directory, autoCompact: config.autoCompact, auto: job.write,
+      prompt: [lendSkills(cwd, role.cli, sharedSkills(config, root), !!local), sharedMemory(store, root), job.prompt].filter(Boolean).join("\n\n"),
+      onEvent: (event: AgentEvent) => {
+        if (event.type === "usage") store.addUsage(role.cli, role.model, id, "side", event);
+        if (event.type === "quota") store.quota(role.cli, event);
+      },
+    };
+    const result = role.transport === "acp" ? await runAcpAgent(request) : await runAgent(adapter ?? adapters[role.cli], request);
+    if (!result.ok) throw new Error(`${role.cli}: ${result.error}`);
+    return { text: result.text.trim(), by: who(role) };
+  } finally {
+    await gitNoHooks(root, "worktree", "remove", "--force", cwd);
+  }
+}
+
+/** /btw: the planner's agent answers, read-only, while any run goes on. Nothing is added to the shared memory. */
+export function askAside(question: string, repo: string, config: Config, store: Store, signal?: AbortSignal,
+  run?: RunRecord, adapter?: AgentAdapter) {
+  const tasks = run?.tasks.map((t) => `- ${t.id} [${t.status}] ${t.role}/${t.cli}: ${t.title}${t.detail ? " (" + t.detail + ")" : ""}`);
+  return sideRun({ role: config.planner, run, prompt: [
+    "Answer this side question about the project briefly and directly. Do not edit files or run anything that changes them.",
+    run ? `CURRENT RUN (${run.status}): ${run.goal}\n${tasks!.join("\n")}` : "",
+    "QUESTION: " + question].filter(Boolean).join("\n\n") }, repo, config, store, signal, adapter);
+}
+
+export type CheckKind = "review" | "security" | "verify";
+const asks: Record<CheckKind, string> = {
+  review: "Review this change for correctness bugs, missing cases and needless complexity. List findings as file:line, what goes wrong and how to fix it, worst first. If it is sound, say so. Do not edit files.",
+  security: "Review this change for security faults: injection, secrets, unsafe file or process handling, missing authorization. List only findings you can explain an attack for, as file:line, worst first. Do not edit files.",
+  verify: "Check that this change works: build the project, run its tests and exercise the changed behaviour. Report PASS or FAIL first, then each command you ran and what it showed. Your file changes are discarded.",
+};
+
+/**
+ * /review, /security-review and /verify: a second agent looks at a run's change, or at the uncommitted
+ * one. The result goes to the shared memory, so whoever wrote the code learns of it.
+ */
+export async function checkChange(kind: CheckKind, role: RoleConfig, repo: string, config: Config, store: Store,
+  run: RunRecord | undefined, signal?: AbortSignal, adapter?: AgentAdapter) {
+  const { root } = await inspectRepo(repo);
+  if (run && run.root !== root) throw new Error("Run unavailable for this workspace");
+  const working = run ? undefined : await workingPatch(root);
+  const diff = run ? await git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", run.baseCommit, run.head, "--") : working!.text;
+  if (!diff && kind !== "verify") throw new Error(run ? "That run changed nothing" : "There are no uncommitted changes to review");
+  const limit = 32_000;
+  const about = run ? `the change made for: ${run.goal}` : "the uncommitted change in this repository";
+  const result = await sideRun({ role, run, working, write: kind === "verify", prompt: [asks[kind], `It is ${about}.`,
+    diff ? "DIFF:\n" + redact(diff.slice(0, limit)) + (diff.length > limit ? "\n… diff cut here. Read the files for the rest." : "") : ""]
+    .filter(Boolean).join("\n\n") }, root, config, store, signal, adapter);
+  store.addMemory(run?.runId ?? "manual", "*", role.cli,
+    `${kind === "verify" ? "Verified" : kind === "security" ? "Security-reviewed" : "Reviewed"} ${run ? "run " + run.runId : "uncommitted changes"}: ${result.text.slice(0, 600)}`, root);
+  return result;
+}
+
+/** A second opinion: an agent that wrote none of the change, when one is ready. */
+export function pickReviewer(config: Config, run: RunRecord | undefined, ready: CliName[]): RoleConfig {
+  const authors = new Set(run?.tasks.map((t) => t.cli));
+  const usable = (cli: CliName) => ready.includes(cli) && !authors.has(cli) && (!config.enabledAgents || config.enabledAgents.includes(cli));
+  const own = [config.roles.reviewer, config.planner, ...Object.values(config.roles)].find((r) => r && usable(r.cli));
+  if (own) return own;
+  const other = ready.find(usable);
+  return other ? standInRole(config, other, config.planner) : config.roles.reviewer ?? config.planner;
+}

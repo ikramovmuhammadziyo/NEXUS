@@ -1,8 +1,6 @@
-import { existsSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { childEnv, codex } from "@nexus/adapters";
+import { childEnv, codex, runAgent } from "@nexus/adapters";
 import type { AgentEvent, RoleConfig } from "@nexus/protocol";
 
 // Fixtures recorded from codex-cli 0.174.0 (`codex exec --json`), ChatGPT account.
@@ -27,17 +25,20 @@ test("codex: exec is non-interactive — json stream, stdin prompt, workspace sa
 });
 
 test("codex: planner mode writes the schema to a temp file and cleans it up", () => {
-  const before = new Set(readdirSync(tmpdir()).filter((f) => f.startsWith("nexus-codex-schema-")));
   const first = request({ jsonSchema: { type: "object" } });
   const schemaPath = first.args[first.args.indexOf("--output-schema") + 1];
   expect(existsSync(schemaPath)).toBe(true);
   expect(JSON.parse(readFileSync(schemaPath, "utf8"))).toEqual({ type: "object" });
   expect(first.args[first.args.indexOf("--sandbox") + 1]).toBe("read-only");
 
-  request({ jsonSchema: { type: "string" } }); // the next planner run replaces it, so temp files never accumulate
+  const second = request({ jsonSchema: { type: "string" } });
+  const nextPath = second.args[second.args.indexOf("--output-schema") + 1];
+  expect(existsSync(schemaPath)).toBe(true);
+  first.cleanup?.();
   expect(existsSync(schemaPath)).toBe(false);
-  for (const file of readdirSync(tmpdir()).filter((f) => f.startsWith("nexus-codex-schema-")))
-    if (!before.has(file)) unlinkSync(join(tmpdir(), file));
+  expect(existsSync(nextPath)).toBe(true);
+  second.cleanup?.();
+  expect(existsSync(nextPath)).toBe(false);
 });
 
 test("codex: a clean run streams text, then usage, then done", () => {
@@ -71,4 +72,13 @@ test("codex: quota wording in a failed turn is classified as rate-limited", () =
 test("codex: child env keeps OPENAI_/CODEX_ credentials only", () => {
   const env = childEnv("codex", { PATH: "/bin", OPENAI_API_KEY: "k", CODEX_HOME: "/h", SECRET: "s" });
   expect(env).toEqual({ PATH: "/bin", OPENAI_API_KEY: "k", CODEX_HOME: "/h" });
+});
+
+test("codex: separate messages do not run together in the handoff text", async () => {
+  const lines = ["Checking.", "Created hello.txt."].map((text) =>
+    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
+  lines.push(JSON.stringify({ type: "turn.completed", usage: {} }));
+  const result = await runAgent({ ...codex, command: () => ({ cmd: "printf", args: ["%s\\n", ...lines] }) },
+    { cwd: process.cwd(), prompt: "x", role, timeoutMs: 5000 });
+  expect(result.text).toBe("Checking.\nCreated hello.txt.");
 });

@@ -22,3 +22,6 @@ coverage/
 
 # OS / editor
 .DS_Store
+dist/
+*.tgz
+session-*.md

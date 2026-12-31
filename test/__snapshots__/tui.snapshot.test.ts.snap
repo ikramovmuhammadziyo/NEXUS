@@ -1,0 +1,469 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`plan, status, merge and home render the same frames > home 80x24 1`] = `
+" NEXUS CLI v1.0  ·  Workspace: /repo         [ Swarm: Idle ]  [ Git Worktrees ]
+ ──────────────────────────────────────────────────────────────────────────────
+ Welcome to NEXUS CLI — Local Multi-Agent Swarm Orchestrator
+ Running local orchestration across isolated Git branches.
+
+ Connected Agents:
+   No active CLI agents. Open /agents to rescan.
+
+ Current repository: /repo (main)
+ Type / to browse available slash commands or enter a natural language goal.
+
+ Last swarm r1  ·  READY  ·  ログイン画面を作る 🔐  /status
+
+
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────
+ > Enter a goal, or type / for commands…
+ ──────────────────────────────────────────────────────────────────────────────
+ Ⅱ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
+`;
+
+exports[`plan, status, merge and home render the same frames > home 120x36 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo                  [ Swarm: Idle ]  [ Git Worktrees ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  Welcome to NEXUS CLI — Local Multi-Agent Swarm Orchestrator
+
+  Running local orchestration across isolated Git branches.
+
+  Connected Agents:
+
+    No active CLI agents. Open /agents to rescan.
+
+  Current repository: /repo (main)
+
+  Type / to browse available slash commands or enter a natural language goal.
+
+  Last swarm r1  ·  READY  ·  ログイン画面を作る 🔐  /status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > Enter a goal, or type / for commands…
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
+`;
+
+exports[`plan, status, merge and home render the same frames > home 160x48 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo                                        [ Swarm: Idle ]  [ Isolation: Git Worktrees Active ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  Welcome to NEXUS CLI — Local Multi-Agent Swarm Orchestrator
+
+  Running local orchestration across isolated Git branches.
+
+  Connected Agents:
+
+    No active CLI agents. Open /agents to rescan.
+
+  Current repository: /repo (main)
+
+  Type / to browse available slash commands or enter a natural language goal.
+
+  Last swarm r1  ·  READY  ·  ログイン画面を作る 🔐  /status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > Enter a goal, or type / for commands…
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
+`;
+
+exports[`plan, status, merge and home render the same frames > merge 80x24 1`] = `
+" NEXUS CLI v1.0  ·  Workspace: /repo  [ Mode: Merge Review ]  [ Git Worktrees ]
+ ──────────────────────────────────────────────────────────────────────────────
+ ╔════════════════════════════════════════════════════════════════════════════╗
+ ║ SWARM MERGE READINESS REPORT — ALL AGENTS COMPLETE                         ║
+ ║ ────────────────────────────────────────────────────────────────────────── ║
+ ║ 1/2 Tasks Succeeded  ·  Duration: 9.0s  ·  Tests: 12/12 PASSED             ║
+ ║ ✓ Path checks passed. Ready for review on nexus/r1/integration             ║
+ ╚════════════════════════════════════════════════════════════════════════════╝
+ ┌── [✓ PASSED] Worker 1  ·  Claude Code  ·  branch: nexus/r1/api ────────────┐
+ │ Agent: Claude Code  ·  Time: 8.0s  ·  Target: src/api/**  ·  Files: 1      │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │ + src/api/routes.ts         (+84, −0)     [ログイン routes]                │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │ [✓ PATHS VERIFIED]  ·  1 file changed, +84 −0 lines                        │
+ └────────────────────────────────────────────────────────────────────────────┘
+ ┌── [◷ WAIT_DEP] Worker 2  ·  Claude Code  ·  branch: pending ───────────────┐
+ │ Agent: Claude Code  ·  Time: Queued  ·  Target: src/ui/**  ·  Files: 0     │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │ [REVIEW]  ·  0 files changed, +0 −0 lines                                  │
+ └────────────────────────────────────────────────────────────────────────────┘
+ ──────────────────────────────────────────────────────────────────────────────
+ [Enter] Merge All to main  ·  [V] Diff  ·  [R] Retry failed  ·  [Esc] Back
+ > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > merge 120x36 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo           [ Mode: Merge Review ]  [ Git Worktrees ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > /merge
+
+  ╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+  ║ SWARM MERGE READINESS REPORT — ALL AGENTS COMPLETE                                                               ║
+  ║ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── ║
+  ║ 1/2 Tasks Succeeded  ·  Duration: 9.0s  ·  Tests: 12/12 PASSED  ·  Boundary / conflict errors: 0                 ║
+  ║ ✓ Path checks passed. Ready for review on nexus/r1/integration                                                   ║
+  ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+  ┌── [✓ PASSED] Worker 1  ·  Claude Code  ·  branch: nexus/r1/api ──────────────────────────────────────────────────┐
+  │ Agent: Claude Code  ·  Time: 8.0s  ·  Target: src/api/**  ·  Files: 1                                            │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ + src/api/routes.ts                      (+84, −0)     [ログイン routes]                                         │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ [✓ PATHS VERIFIED]  [✓ INTEGRATED]  ·  1 file changed, +84 −0 lines                                              │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌── [◷ WAIT_DEP] Worker 2  ·  Claude Code  ·  branch: pending ─────────────────────────────────────────────────────┐
+  │ Agent: Claude Code  ·  Time: Queued  ·  Target: src/ui/**  ·  Files: 0                                           │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ [REVIEW]  ·  0 files changed, +0 −0 lines                                                                        │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+  ╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+  ║ ✓ PATH CHECK PASSED  ·  No overlapping edits between parallel workers.                                           ║
+  ║ No test command configured for this run. Path and branch checks still apply.                                     ║
+  ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  1 Branches  ·  1 Files  ·  84 lines  ·  Memory: 40MB
+  [Enter] Merge All to main  ·  [V] Diff  ·  [R] Retry failed  ·  [Esc] Back
+  > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > merge 160x48 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo       [ Planner: Claude Code ]  [ Mode: Merge Review ]  [ Isolation: Git Worktrees Active ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > /merge
+
+  ╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+  ║ SWARM MERGE READINESS REPORT — ALL AGENTS COMPLETE                                                                                                       ║
+  ║ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ║
+  ║ 1/2 Tasks Succeeded  ·  Duration: 9.0s  ·  Tests: 12/12 PASSED  ·  Boundary / conflict errors: 0                                                         ║
+  ║ ✓ Path checks passed. Ready for review on nexus/r1/integration                                                                                           ║
+  ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+
+  ┌── [✓ PASSED] Worker 1  ·  Claude Code  ·  branch: nexus/r1/api ──────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Agent: Claude Code  ·  Time: 8.0s  ·  Target: src/api/**  ·  Files: 1                                                                                    │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ + src/api/routes.ts                                    (+84, −0)     [ログイン routes]                                                                   │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ [✓ PATHS VERIFIED]  [✓ INTEGRATED]  ·  1 file changed, +84 −0 lines                                                                                      │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌── [◷ WAIT_DEP] Worker 2  ·  Claude Code  ·  branch: pending ─────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Agent: Claude Code  ·  Time: Queued  ·  Target: src/ui/**  ·  Files: 0                                                                                   │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ [REVIEW]  ·  0 files changed, +0 −0 lines                                                                                                                │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+  ║ ✓ PATH CHECK PASSED  ·  No overlapping edits between parallel workers.                                                                                   ║
+  ║ No test command configured for this run. Path and branch checks still apply.                                                                             ║
+  ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  1 Branches  ·  1 Files  ·  84 lines  ·  Memory: 40MB
+  [Enter] Merge All to main  ·  [V] Diff  ·  [R] Retry failed  ·  [Esc] Back
+  > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > plan 80x24 1`] = `
+" NEXUS CLI v1.0  ·  Workspace: /repo                [ Mode: DAG Decomposition ]
+ ──────────────────────────────────────────────────────────────────────────────
+ > /goal ログイン画面を作る 🔐
+ ◆ Planner (Claude Code) decomposed the goal into a Directed Acyclic Graph
+ ✓ 2 tasks   ·   2 tiers   ·   No parallel path collisions
+                                 Tier 1  [api]
+                                  Tier 2  [ui]
+
+ ID           Task Name           Agent        Files / Director…  Depends On
+ ──────────────────────────────────────────────────────────────────────────────
+ api          認証 API 🚀 api     Claude Code  src/api/**         —
+ ui           認証 API 🚀 ui      Claude Code  src/ui/**          api
+
+ Selected api  ·  backend  ·  p
+
+ ╔════════════════════════════════════════════════════════════════════════════╗
+ ║ › 1. Yes, run 2 isolated workers and accept edits                          ║
+ ║   2. Yes, and switch these workers to auto mode                            ║
+ ║   3. No, keep planning: type what to change below                          ║
+ ║ [Enter] Choose  [←/→] Task  [E] Edit  [M] Reassign  [Esc] Cancel           ║
+ ╚════════════════════════════════════════════════════════════════════════════╝
+ ──────────────────────────────────────────────────────────────────────────────
+ ↑/↓ Answer  ·  ←/→ Task  ·  Enter confirms
+ > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > plan 120x36 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo      [ Mode: DAG Decomposition ]  [ Git Worktrees ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > /goal ログイン画面を作る 🔐
+  ◆ Planner (Claude Code) decomposed the goal into a Directed Acyclic Graph
+  ✓ 2 tasks   ·   2 tiers   ·   No parallel path collisions
+                              ┌──────────────────────────────────────────────────────────┐
+                              │ [TASK 1] api (認証 API 🚀 api)                           │
+                              │ Agent: Claude Code                                       │
+                              │ Targets: src/api/**                                      │
+                              │ Worktree: .worktrees/<run>-api                           │
+                              └──────────────────────────────────────────────────────────┘
+                                                            │
+                                                            ▼ (depends on api)
+                              ┌──────────────────────────────────────────────────────────┐
+                              │ [TASK 2] ui (認証 API 🚀 ui)                             │
+                              │ Agent: Claude Code                                       │
+                              │ Targets: src/ui/**                                       │
+                              │ Worktree: .worktrees/<run>-ui                            │
+                              └──────────────────────────────────────────────────────────┘
+
+  ID                 Task Name                     Agent               Files / Directories          Depends On
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  api                認証 API 🚀 api               Claude Code         src/api/**                   —
+  ui                 認証 API 🚀 ui                Claude Code         src/ui/**                    api
+
+  ╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+  ║ › 1. Yes, run 2 isolated workers and accept edits                                                                ║
+  ║   2. Yes, and switch these workers to auto mode                                                                  ║
+  ║   3. No, keep planning: type what to change below                                                                ║
+  ║ [Enter] Choose  ·  [←/→] Task  ·  [E] Edit Tasks  ·  [M] Reassign Agents  ·  [Esc] Cancel                        ║
+  ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  2 Tasks  ·  1 Agents Assigned  ·  Git Worktree Isolation Ready  ·  Memory: 40MB
+  ↑/↓ Answer  ·  ←/→ Task  ·  Enter confirms
+  > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > plan 160x48 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo  [ Planner: Claude Code ]  [ Mode: DAG Decomposition ]  [ Isolation: Git Worktrees Active ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > /goal ログイン画面を作る 🔐
+  ◆ Planner (Claude Code) decomposed the goal into a Directed Acyclic Graph
+  ✓ 2 tasks   ·   2 tiers   ·   No parallel path collisions
+
+
+                                                  ┌──────────────────────────────────────────────────────────┐
+                                                  │ [TASK 1] api (認証 API 🚀 api)                           │
+                                                  │ Agent: Claude Code                                       │
+                                                  │ Targets: src/api/**                                      │
+                                                  │ Worktree: .worktrees/<run>-api                           │
+                                                  └──────────────────────────────────────────────────────────┘
+                                                                                │
+                                                                                ▼ (depends on api)
+                                                  ┌──────────────────────────────────────────────────────────┐
+                                                  │ [TASK 2] ui (認証 API 🚀 ui)                             │
+                                                  │ Agent: Claude Code                                       │
+                                                  │ Targets: src/ui/**                                       │
+                                                  │ Worktree: .worktrees/<run>-ui                            │
+                                                  └──────────────────────────────────────────────────────────┘
+
+  ID                     Task Name                           Agent                   Files / Directories                Depends On
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  api                    認証 API 🚀 api                     Claude Code             src/api/**                         —
+  ui                     認証 API 🚀 ui                      Claude Code             src/ui/**                          api
+
+
+
+
+
+
+
+
+  Selected api  ·  backend  ·  p
+
+  ╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+  ║ Action Required: Review the execution plan and spawn the workers                                                     ║
+  ║ › 1. Yes, run 2 isolated workers and accept edits                                                                    ║
+  ║   2. Yes, and switch these workers to auto mode                                                                      ║
+  ║   3. No, keep planning: type what to change below                                                                    ║
+  ║ [Enter] Choose  ·  [←/→] Task  ·  [E] Edit Tasks  ·  [M] Reassign Agents  ·  [Esc] Cancel                            ║
+  ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  2 Tasks  ·  1 Agents Assigned  ·  Git Worktree Isolation Ready  ·  Memory: 40MB
+  ↑/↓ Answer  ·  ←/→ Task  ·  Enter confirms
+  > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > status 80x24 1`] = `
+" NEXUS CLI v1.0  ·  Workspace: /repo                   [ Planner: Claude Code ]
+ ──────────────────────────────────────────────────────────────────────────────
+ > /goal ログイン画面を作る 🔐
+ ──────────────────────────────────────────────────────────────────────────────
+ ✦ Active Swarm: Hierarchical Execution Plan (2 Tasks, Parallel Worktrees)
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ [✓ DONE] Worker 1  ·  Claude Code  ·  api  ·  src/api/**              8.0s │
+ │ ✓ Changed src/api/routes.ts                                                │
+ │ └─ status: Success  ·  Token usage: 1.5k                                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ [◷ WAIT_DEP] Worker 2  ·  Claude Code  ·  ui  ·  src/ui/**          Queued │
+ │ ↳  Waiting for dependency / contract:                                      │
+ │ └─ status: Starts after api                                                │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────
+ Running: 0  ·  Done: 1  ·  Waiting: 1  ·  Worktrees: 0  ·  RAM: 40MB
+ ──────────────────────────────────────────────────────────────────────────────
+ Enter Review & merge · ↑↓ Worker · L Logs · Space Fold · S Routing · Esc Back
+ > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > status 120x36 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo         [ Planner: Claude Code ]  [ Git Worktrees ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > /goal ログイン画面を作る 🔐
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ✦ Active Swarm: Hierarchical Execution Plan (2 Tasks, Parallel Worktrees)
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ [✓ DONE] Worker 1  ·  Claude Code  ·  branch: nexus/r1/api  ·  src/api/**                                   8.0s │
+  │ ✓ Changed src/api/routes.ts                                                                                      │
+  │ └─ status: Success  ·  Token usage: 1.5k                                                                         │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ [◷ WAIT_DEP] Worker 2  ·  Claude Code  ·  branch: pending  ·  src/ui/**                                   Queued │
+  │ ↳  Waiting for dependency / contract:                                                                            │
+  │ └─ status: Starts after api                                                                                      │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Running: 0  ·  Done: 1  ·  Waiting: 1  ·  Worktrees: 0  ·  RAM: 40MB
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB
+  Enter Review & merge · ↑↓ Worker · L Logs · Space Fold · S Routing · Esc Back
+  > Type /goal, /status, /logs, /usage, or /merge…"
+`;
+
+exports[`plan, status, merge and home render the same frames > status 160x48 1`] = `
+"
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo                               [ Planner: Claude Code ]  [ Isolation: Git Worktrees Active ]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > /goal ログイン画面を作る 🔐
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ✦ Active Swarm: Hierarchical Execution Plan (2 Tasks, Parallel Worktrees)
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ [✓ DONE] Worker 1  ·  Claude Code  ·  branch: nexus/r1/api  ·  src/api/**                                                                           8.0s │
+  │ ✓ Changed src/api/routes.ts                                                                                                                              │
+  │ └─ status: Success  ·  Token usage: 1.5k                                                                                                                 │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ [◷ WAIT_DEP] Worker 2  ·  Claude Code  ·  branch: pending  ·  src/ui/**                                                                           Queued │
+  │ ↳  Waiting for dependency / contract:                                                                                                                    │
+  │ └─ status: Starts after api                                                                                                                              │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Running: 0  ·  Done: 1  ·  Waiting: 1  ·  Worktrees: 0  ·  RAM: 40MB
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ⅱ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB
+  Enter Review & merge · ↑↓ Worker · L Logs · Space Fold · S Routing · Esc Back
+  > Type /goal, /status, /logs, /usage, or /merge…"
+`;

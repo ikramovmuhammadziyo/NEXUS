@@ -20,7 +20,8 @@ test("qwen: headless is stdin prompt + JSONL stdout, safe-mode, bounded wall clo
   expect(args).toContain("--output-format");
   expect(args[args.indexOf("--output-format") + 1]).toBe("stream-json");
   expect(args).toContain("--safe-mode"); // untrusted repo QWEN.md/hooks/MCP never load
-  expect(args[args.indexOf("--approval-mode") + 1]).toBe("yolo"); // workers run unattended
+  expect(args[args.indexOf("--approval-mode") + 1]).toBe("auto-edit");
+  expect(request({ role: { cli: "qwen", autoApprove: true } }).args).toContain("yolo");
   expect(args[args.indexOf("--max-wall-time") + 1]).toBe("61s"); // qwen aborts itself (exit 55)
   expect(request({ role: { cli: "qwen", model: "qwen3-max" } }).args).toContain("qwen3-max");
 });

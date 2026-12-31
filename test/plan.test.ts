@@ -19,3 +19,13 @@ test("rejects parallel tasks sharing files, allows ordered ones", () => {
   expect(checkPlan({ tasks: [task("a", ["src/**"]), task("b", ["src/x.ts"])] }).plan).toBeUndefined();
   expect(checkPlan({ tasks: [task("a", ["src/**"]), task("b", ["src/x.ts"], ["a"])] }).plan).toBeDefined();
 });
+
+test("warns about a missing shared contract and recognizes transitive contract dependencies", () => {
+  const api = task("api", ["api/**"]), ui = { ...task("ui", ["ui/**"]), role: "frontend" };
+  expect(checkPlan({ tasks: [api, ui] }).warnings).toHaveLength(1);
+  expect(checkPlan({ tasks: [task("types", ["types/**"]), { ...api, dependsOn: ["types"] },
+    { ...ui, dependsOn: ["types"] }] }).warnings).toEqual([]);
+  expect(checkPlan({ tasks: [task("integration", ["safe/**"])] }).plan).toBeUndefined();
+  expect(checkPlan({ tasks: [task("api", ["../outside"])] }).plan).toBeUndefined();
+  expect(matchesAny(["safe/file"], "safe/**")).toBe(false);
+});

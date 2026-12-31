@@ -19,14 +19,11 @@ beforeAll(async () => {
       if (mode === "loading") return json(503, { status: "loading model" });
       return json(200, { status: "ok" });
     }
-    if (req.url === "/v1/models") return json(200, { object: "list", data: [{ id: "local-model" }] });
-    if (req.url === "/props") {
-      return json(200, {
-        status: "ok", total_slots: 4,
-        slots: [{ state: 0 }, { state: 1 }, { state: 0 }, { state: 0 }],
-        default_generation_settings: { model: "local-model" },
-      });
-    }
+    // Shapes recorded from llama-server b13843.
+    if (req.url === "/v1/models") return json(200, { object: "list", data: [{ id: "local-model", meta: { n_ctx: 512, size: 1171200 } }] });
+    if (req.url === "/props")
+      return json(200, { total_slots: 4, is_sleeping: false, model_alias: "local-model", default_generation_settings: { n_ctx: 512 } });
+    if (req.url === "/slots") return json(200, [0, 1, 2, 3].map((id) => ({ id, n_ctx: 512, is_processing: id === 1 })));
     json(404, { error: "not found" });
   });
   await new Promise<void>((next) => server.listen(0, "127.0.0.1", next));
@@ -88,7 +85,7 @@ test("GET /v1/models lists the loaded models; down endpoint yields []", async ()
 
 test("GET /props exposes loaded/sleeping status and slot occupancy", async () => {
   expect(await probeProps(endpoint)).toEqual({
-    status: "ok", model: "local-model", totalSlots: 4, busySlots: 1,
+    status: "loaded", model: "local-model", context: 512, totalSlots: 4, busySlots: 1,
   });
   expect(await probeProps(down)).toBeUndefined();
 });
@@ -99,5 +96,6 @@ test("probeLlama combines health, models and props for the /agents panel", async
   expect(status.ready).toBe(true);
   expect(status.health.ok).toBe(true);
   expect(status.models).toEqual(["local-model"]);
+  expect(status.info["local-model"]).toEqual({ sizeBytes: 1171200, context: 512 });
   expect(status.props).toMatchObject({ totalSlots: 4, busySlots: 1 });
 });
