@@ -145,7 +145,7 @@ export function overlay(rows: string[], width: number, panel: string[], x?: numb
   return result;
 }
 
-export interface Frame { lines: string[]; cursor?: { row: number; column: number } }
+export interface Frame { width?: number; height?: number; lines: string[]; cursor?: { row: number; column: number } }
 export function frame(rows: string[], width: number, height: number, colors: boolean): Frame {
   let cursor: Frame["cursor"];
   const base = code("bg", true) + code("ink");
@@ -158,5 +158,5 @@ export function frame(rows: string[], width: number, height: number, colors: boo
       .replaceAll("\x1b[49m", code("bg", true)).replaceAll("\x1b[39m", code("ink"));
     return base + painted + reset;
   });
-  return { lines, cursor };
+  return { lines, cursor, width, height };
 }

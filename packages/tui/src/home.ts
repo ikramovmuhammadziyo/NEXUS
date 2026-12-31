@@ -1,5 +1,5 @@
 import { labels } from "@nexus/adapters";
-import { renderTools } from "./tools-view.ts";
+import { renderTurn } from "./transcript.ts";
 import { CliName } from "@nexus/protocol";
 import { box, clean, fg, fit, pad, rule, sides, spaces, strong, visibleWidth, viewport, wrap } from "./cells.ts";
 import { agentIds, commands, enabled, shownRoles, type Workspace } from "./state.ts";
@@ -40,14 +40,27 @@ export function onboarding(ui: Workspace, w: number, h: number) {
 
 export function home(ui: Workspace, w: number, h: number) {
   if (ui.chat.length) {
-    const lines = ui.chat.flatMap((turn) => [
-      "", ...wrap(clean(turn.question), w - 4).map((line, i) => fg("teal", (i ? "  " : "› ") + line)),
-      "", strong("◆ " + clean(turn.agent)) + (turn.pending ? fg("muted", "   " + "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10] + " Working…  Ctrl+C to stop") : ""),
-      ...renderTools(turn.parts?.length ? turn.parts : [turn.reply], w, !!ui.showToolOutput, ui.now, turn.failed),
-    ]);
+    const lines: string[] = [];
+    ui.toolRows = [];
+    ui.toolOrder = [];
+    ui.allToolIds = [];
+    for (const [index, turn] of ui.chat.entries()) renderTurn(turn, index, lines, w, ui, ui.now, ui.config.theme);
+    const selected = ui.toolRows.find((row) => row.id === ui.toolFocus);
+    if (ui.toolAnchor != null && selected) {
+      ui.scroll = Math.max(0, lines.length - h - selected.startRow + Math.max(0, ui.toolAnchor - ui.toolTop));
+    }
+    ui.toolAnchor = undefined;
     ui.scroll = Math.min(ui.scroll, Math.max(0, lines.length - h));
     const end = lines.length - ui.scroll;
-    return lines.slice(Math.max(0, end - h), end);
+    const start = Math.max(0, end - h);
+    ui.toolOffset = start;
+    ui.toolHeight = h;
+    if (!selected) ui.toolFocus = undefined;
+    ui.toolRows = ui.toolRows.filter((r) => r.endRow >= start && r.startRow < end).map((r) => ({
+      id: r.id, startRow: ui.toolTop + Math.max(0, r.startRow - start),
+      endRow: ui.toolTop + Math.min(h - 1, r.endRow - start),
+    }));
+    return lines;
   }
   const list = ui.agents.filter((a) => enabled(ui.config, a.cli) && (a.path || shownRoles(ui.config, a.cli).length));
   const spacious = h >= 23;

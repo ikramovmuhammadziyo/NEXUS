@@ -103,11 +103,12 @@ function stats(ui: Workspace, w: number) {
   } else if (ui.screen === "logs" && tasks.some((t) => t.cost !== undefined)) {
     body.push("Cost: " + money(tasks.reduce((n, t) => n + (t.cost ?? 0), 0)) + " Total");
   }
-  const pills = shown("usage") ? usagePill(ui, Math.floor(w * .52)) : "";
-  const right = pills ? (w > 139 ? fg("muted", "Usage: ") : "") + pills : "";
-  const mode = ui.screen === "home" && ui.chat.length ? fg("teal", "Chat · PgUp/PgDn history") : modeTag(ui.mode);
-  while (body.length > 1 && visibleWidth([mode, ...body].join(dot) + right) + 3 > w) body.pop();
-  return sides(mode + dot + fg("muted", body.join("  ·  ")), right, w);
+  const compactChat = ui.screen === "home" && !!ui.chat.length;
+  const pills = shown("usage") ? usagePill(ui, compactChat ? Math.max(0, w - 32) : Math.floor(w * .52)) : "";
+  const right = pills ? (!compactChat && w > 139 ? fg("muted", "Usage: ") : "") + pills : "";
+  const mode = compactChat ? fg("teal", "Chat · PgUp/PgDn history") : modeTag(ui.mode);
+  while (body.length && visibleWidth([mode, ...body].join(dot) + right) + 3 > w) body.pop();
+  return sides(mode + (body.length ? dot + fg("muted", body.join("  ·  ")) : ""), right, w);
 }
 
 function input(editor: Editor, w: number, placeholder: string, prefix = "> ") {
@@ -187,6 +188,9 @@ function permission(ui: Workspace, w: number, h: number) {
 
 export function render(ui: Workspace, cols: number, rows: number, colors = process.env.NO_COLOR === undefined && ui.config.theme !== "mono"): Frame {
   setTheme(ui.config.theme);
+  ui.toolRows = [];
+  ui.toolOrder = [];
+  ui.allToolIds = [];
   if (cols < 64 || rows < 16) return frame(["NEXUS CLI", "Resize to at least 64 × 16", "Ctrl+D to exit"], cols, rows, colors);
   const margin = cols >= 110 ? 2 : 1;
   const w = cols - 2 * margin;
@@ -199,8 +203,9 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   const line = error ? fg("red", "! " + clean(error)) : ui.notice ? fg("teal", clean(ui.notice)) : "";
   const placeholder = ui.screen === "plan" && ui.choice === 2 ? "Tell the planner what to change, then press Enter" : ui.planning ? "Planning with " + labels[ui.config.planner.cli] + "…   Ctrl+C to cancel" :
     shell ? "Message your agent or type / for commands…" : "Type /goal, /status, /logs, /usage, or /merge…";
-  const hint = "ctrl+o " + (ui.showToolOutput ? "collapse" : "expand") + " tool output";
-  const showHint = shell && !ui.prompt.value && w >= visibleWidth(hint) + 18;
+  const hint = ui.chat.length ? (ui.config.tui.mouseClickExpand ? "click/Enter expand item · Shift+drag select text" :
+    "Tab focus · Enter expand" + (ui.config.keys["ctrl+o"] ? "" : " · Ctrl+O all")) : "";
+  const showHint = !!hint && shell && !ui.prompt.value && w >= visibleWidth(hint) + 18;
   const editor = input(ui.prompt, showHint ? w - visibleWidth(hint) - 1 : w, placeholder);
   if (showHint) editor[0] = sides(editor[0], fg("dim", hint), w);
   const footer = ui.engine.pending.length ? [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []),
@@ -209,10 +214,17 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
     setup ? [rule(w), ...(ui.prompt.value ? [...(line ? [line] : []), ...editor] : [line || helpText])] :
     shell ? [line || rule(w), ...editor, rule(w), stats(ui, w)] :
       [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []), line || helpText, ...editor];
+  const transcript = shell && !!ui.chat.length;
+  if (transcript) {
+    const last = ui.chat.at(-1)!;
+    const queue = ui.queued.length ? " · " + ui.queued.length + " queued" : "";
+    if (last.pending && !error && !ui.engine.pending.length) footer[0] = fg("muted", "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10] + " Working…  Ctrl+C to stop" + queue);
+  }
   const height = rows - top.length - footer.length;
+  ui.toolTop = top.length + 1;
   const quick = ui.screen === "roles" && ui.previous === "status" && ui.engine.busy;
   const view = quick ? dashboard(ui, w, height) : views[ui.screen](ui, w, height);
-  const body = viewport(view, height, ui.scroll && ["help", "agents", "home"].includes(ui.screen) ? ui.scroll : 0, true);
+  const body = transcript ? viewport(view, height, ui.toolOffset, true) : viewport(view, height, ui.scroll && ["help", "agents", "home"].includes(ui.screen) ? ui.scroll : 0, true);
   // Who took over from whom stays on screen for as long as the run does.
   const taken = ["status", "merge", "logs"].includes(ui.screen) ? (ui.engine.run?.tasks ?? []).filter((t) => t.replaced) : [];
   for (const [i, t] of taken.slice(-2).entries()) if (body.length > 6) body[body.length - 1 - i] = fg("amber",
@@ -227,5 +239,10 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   if (ui.dialog) lines = overlay(lines, w, editOverlay(ui, w, rows));
   if (ui.engine.pending.length) lines = overlay(lines, w, permission(ui, w, rows));
   const prefix = spaces(margin);
-  return frame(lines.map((s) => prefix + fit(s, w)), cols, rows, colors);
+  if (popupRows.length || ui.dialog || ui.engine.pending.length) ui.toolRows = [];
+  const full = transcript && !ui.scroll && !popupRows.length && !ui.dialog && !ui.engine.pending.length;
+  if (full) lines = [...top, ...view, ...Array(Math.max(0, height - view.length)).fill(""), ...footer];
+  const painted = frame(lines.map((s) => prefix + fit(s, w)), cols, full ? Math.max(rows, lines.length) : rows, colors);
+  painted.height = rows;
+  return painted;
 }

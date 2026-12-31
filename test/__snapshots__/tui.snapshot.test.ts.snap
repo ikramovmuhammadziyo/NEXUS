@@ -22,7 +22,7 @@ exports[`plan, status, merge and home render the same frames > home 80x24 1`] = 
 
 
  ──────────────────────────────────────────────────────────────────────────────
- > Message your agent or type / for commands…         ctrl+o expand tool output
+ > Message your agent or type / for commands…
  ──────────────────────────────────────────────────────────────────────────────
  ‖ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
 `;
@@ -61,7 +61,7 @@ exports[`plan, status, merge and home render the same frames > home 120x36 1`] =
 
 
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  > Message your agent or type / for commands…                                               ctrl+o expand tool output
+  > Message your agent or type / for commands…
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ‖ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
 `;
@@ -112,7 +112,7 @@ exports[`plan, status, merge and home render the same frames > home 160x48 1`] =
 
 
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  > Message your agent or type / for commands…                                                                                       ctrl+o expand tool output
+  > Message your agent or type / for commands…
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ‖ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
 `;

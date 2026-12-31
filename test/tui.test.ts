@@ -64,3 +64,43 @@ test("approval keys need a pause, so typing cannot approve", () => {
   expect(deliberate(1000, 1100)).toBe(false);
   expect(deliberate(1000, 1600)).toBe(true);
 });
+
+test("SGR clicks require matching press/release, ignore drags and survive split reads", () => {
+  const clicks: number[] = [], scrolls: number[] = [], bytes: Buffer[] = [];
+  const mouse = mouseInput((s) => bytes.push(s), (n) => scrolls.push(n), (r) => clicks.push(r));
+  for (const b of Buffer.from("\x1b[<0;2;9M\x1b[<0;2;9m\x1b[<0;2;3M\x1b[<0;9;3m\x1b[<0;5;6M\x1b[<32;5;7M\x1b[<0;5;6m\x1b[<64;1;4M\x1b[<65;1;1M")) mouse.feed(Buffer.from([b]));
+  expect(clicks).toEqual([9]);
+  expect(scrolls).toEqual([-3,3]);
+  expect(bytes).toEqual([]);
+});
+
+test("native screen cleanup restores raw mode, mouse and cursor even on error", async () => {
+  const { enterScreen, leaveScreen, restoreTerminal } = await import("../packages/tui/src/terminal.ts");
+  const restored: boolean[] = [], bytes: string[] = [];
+  expect(enterScreen()).not.toMatch(/1049|1000|1006/);
+  expect(leaveScreen()).not.toMatch(/1049|1000|1006/);
+  expect(enterScreen(true)).toContain("\x1b[?1000h\x1b[?1006h");
+  restoreTerminal({ isTTY:true, setRawMode(value) { restored.push(value); return this; } } as NodeJS.ReadStream, false, (s) => bytes.push(s), true);
+  expect(restored).toEqual([false]);
+  expect(bytes[0]).toContain("\x1b[?1006l\x1b[?1000l");
+  expect(bytes[0]).toContain("\x1b[?25h");
+  expect(bytes[0]).toContain("\x1b[?2026l");
+  expect(() => restoreTerminal({ isTTY:true, setRawMode() { throw Error("closed"); } } as unknown as NodeJS.ReadStream,
+    false, (s) => bytes.push(s), true)).toThrow("closed");
+  expect(bytes).toEqual([leaveScreen(true),leaveScreen(true)]);
+});
+
+test("native scrollback appends new rows and preserves untouched wide rows", () => {
+  const lines = ["O‘zbekcha 界 👩‍💻", "x", "y"];
+  const first = differential({ lines });
+  expect(first).not.toMatch(/1049|\x1b\[2J/);
+  const diff = differential({lines:[...lines,"z"]}, {lines}, true, 3);
+  expect(diff).toContain("\n");
+  expect(diff).not.toContain("O‘zbekcha");
+  const ui = workspace("/demo","main","config",Config.parse({}));
+  ui.chat.push({agent:"claude",question:"🌍",pending:false,reply:("**Salom** 界 o‘zbekcha 👩‍💻 \x1b[31mOK\x1b[0m\n").repeat(50)});
+  const frame = render(ui, 80, 24, true);
+  expect(frame.lines.length).toBeGreaterThan(24);
+  expect(frame.lines.every((s) => visibleWidth(s) <= 80)).toBe(true);
+  expect(frame.lines.join("\n")).not.toContain("\x1b[31m");
+});

@@ -51,7 +51,7 @@ else if (cli === "claude" && existsSync(join(home, "chat-mode"))) {
     const block = (type, data) => emit({type, message: {content: [data]}});
     for (const [i, command] of ["ls src", "git status --short", "cat README.md"].entries()) {
       block("assistant", {type:"tool_use",name:"Bash",id:"cmd"+i,input:{command}});
-      block("user", {type:"tool_result",tool_use_id:"cmd"+i,content:"expanded-only-"+i});
+      block("user", {type:"tool_result",tool_use_id:"cmd"+i,content:"preview "+i+"\nsecond\nexpanded-only-"+i});
     }
     done("First response");
   }

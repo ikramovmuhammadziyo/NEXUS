@@ -1,3 +1,4 @@
+import { toolState, type ToolView } from "./tools-view.ts";
 import type { AgentHealth, LlamaStatus, McpServer, ModelList, Plugin, Skill } from "@nexus/adapters";
 import type { EngineSnapshot } from "@nexus/core";
 import { CliName, type Config, type LogEntry, type Mode, type Plan, type RoleConfig, type TaskRecord } from "@nexus/protocol";
@@ -117,7 +118,8 @@ export interface Page {
   unread?: string;
 }
 
-export interface Workspace {
+export interface Workspace extends ToolView {
+  queued: string[];
   accounts?: import("@nexus/adapters").Account[];
   runs?: (import("@nexus/core").PastRun | ReturnType<import("@nexus/storage").Store["chats"]>[number])[];
   archived?: boolean;
@@ -172,7 +174,6 @@ export interface Workspace {
   field: number;
   worker: number;
   scroll: number;
-  showToolOutput?: boolean;
   chatId?: string;
   chat: import("@nexus/storage").ChatMessage[];
   permScroll: number;
@@ -190,7 +191,7 @@ export function workspace(root: string, branch: string, configPath: string, conf
     usage: [], dollars: false, memory: [], worktrees: 0, warnings: [],
     goal: "", planWarnings: [], planning: false, engine: { busy: false, pending: [] }, persistent: false, mode: "plan", choice: 0, feedback: [],
     logs: new Map(), diff: "", diffOnly: false, raw: false, search: "", selected: 0, field: 0, worker: 0,
-    chat: [], scroll: 0, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
+    ...toolState(), queued: [], chat: [], scroll: 0, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
   };
 }
 

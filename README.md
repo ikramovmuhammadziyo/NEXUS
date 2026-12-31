@@ -50,7 +50,11 @@ Type a message and press Enter to talk to the agent selected under Planner in `/
 
 Use `/goal` explicitly for parallel work in isolated Git branches. Commit or stash your edits before starting that workflow. Type `/` to browse commands and `/help` for shortcuts.
 
-In chat, three consecutive successful commands form a compact tree. Press **Ctrl+O** to expand or collapse tool output. Each preview shows up to 50 lines. Failed commands show the last three nonempty lines even when collapsed. Scroll the conversation with the mouse wheel, a two-finger trackpad gesture or **PgUp/PgDn**. **↑/↓** recalls previous prompts.
+Tool calls start collapsed with at most two lines of preview. Three consecutive successful commands form a group. Press **Tab** or **Shift+Tab** at an empty chat prompt to focus a group or tool. **Enter** or **Space** toggles just that item. **Ctrl+O** expands or collapses all tools. Expanded items show up to 200 rows. **PgUp/PgDn** browses older messages. **↑/↓** recalls prompts.
+
+Chat uses the terminal’s normal scrollback. Drag to copy and scroll normally. For clickable tools and in-app wheel scrolling, merge `{"tui":{"mouseClickExpand":true}}` into `~/.config/nexus/config.json` and restart NEXUS. Shift+drag selects text in terminals that support that shortcut.
+
+While a reply is streaming, Enter queues another message. Esc brings the last queued message back to the editor. With an empty queue, Esc interrupts the current reply. Ctrl+C stops the reply and clears queued messages. Providers receive queued messages in order on subsequent turns.
 
 | | |
 |---|---|

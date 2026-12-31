@@ -51,6 +51,7 @@ def launch(base, cols, rows):
             shutil.copyfile(ROOT / "test/claude.models.json", base / "models.json")
             agents = ["claude", "codex", "agy", "opencode"]
             (base / "config.json").write_text(json.dumps({
+                "tui": {"mouseClickExpand": True},
                 "enabledAgents": agents,
                 "planner": {"cli": "claude", "model": "claude-sonnet-5-6", "effort": "high"},
                 "roles": {
@@ -145,12 +146,18 @@ esac
         expect("First response")
         expect("Ran 3 commands")
         assert b"expanded-only-" not in stream
-        key("\x0f")
-        expect("expanded-only-2")
-        expect("collapse tool output")
+        key("\t\r")
+        expect("preview 0")
+        assert b"expanded-only-" not in stream
+        key("\t\r")
+        expect("expanded-only-0")
+        assert b"expanded-only-1" not in stream and b"expanded-only-2" not in stream
         record("expanded")
         key("\x0f")
-        expect("expand tool output")
+        expect("Enter to expand")
+        key("\x0f")
+        expect("expanded-only-2")
+        key("\x0f")
         key("\x03\x03")
         child.wait(timeout=8)
         pump(.1)
@@ -166,8 +173,8 @@ esac
         expect("Followup complete")
         key("\x1b[<64;9;8M" * 20)
         expect("Transcript start")
-        # The user turn itself is now visible at the top. The prompt must stay empty.
-        assert f"\x1b[{rows-2};1H".encode() not in stream[last:]
+        # The user's previous prompt may be visible in the transcript.
+        # At the bottom, Up must still recall it on the first keypress.
         key("\x1b[<65;9;8M" * 20)
         expect("Followup complete")
         key("\x1b[A")
@@ -199,6 +206,10 @@ esac
         assert not (base / "codex.ready").exists(), "workers started during planning"
         key("3")
         key("Include the logout route\r")
+        # A spinner update can repaint the old plan while the replacement is still starting.
+        deadline = time.monotonic() + 12
+        while not (base / "revised").exists() and time.monotonic() < deadline:
+            pump(.04)
         expect("Yes, run 4")
         assert (base / "revised").exists(), "feedback was lost"
         assert not (repo / "src").exists()
@@ -307,11 +318,14 @@ esac
         pump(.08)
         assert child.returncode == 0
         assert before == termios.tcgetattr(slave), "terminal mode changed"
-        assert stream.count(b"\x1b[?1049h") == stream.count(b"\x1b[?1049l") > 0
+        assert b"\x1b[?1049h" not in stream and b"\x1b[?1049l" not in stream
         for mode in [1000, 1006]:
-            assert stream.count(f"\x1b[?{mode}h".encode()) == stream.count(f"\x1b[?{mode}l".encode()) > 0
-        assert stream.count(b"\x1b[?2026h") == stream.count(b"\x1b[?2026l") > 0
-        assert stream.endswith(b"\x1b[?1049l"), "terminal not restored"
+            opened = stream.count(f"\x1b[?{mode}h".encode())
+            assert opened == stream.count(f"\x1b[?{mode}l".encode())
+            assert bool(opened) == opts.swarm
+        assert stream.count(b"\x1b[?2026h") > 0
+        assert stream.count(b"\x1b[?2026l") == stream.count(b"\x1b[?2026h") + stream.count(b"\x1b[?2004l")
+        assert stream.rstrip(b"\r\n").endswith(b"\x1b[?25h"), "terminal not restored"
         assert not git("status", "--porcelain").stdout, "modified repository"
         print(f"PASS {cols}x{rows} → 96x28. Restored terminal, clean repository.", flush=True)
     finally:

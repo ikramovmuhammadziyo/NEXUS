@@ -46,7 +46,7 @@ export const RoleConfig = z.object({
   // qwen only (spec 2.4): --max-session-turns and --max-tool-calls.
   maxTurns: z.number().int().positive().optional(),
   maxToolCalls: z.number().int().positive().optional(),
-  // Spec §4: for agents with native ACP prefer @agentclientprotocol/sdk over
+  // Spec `4: for agents with native ACP prefer @agentclientprotocol/sdk over
   // stdout scraping, so roles can opt into the ACP transport per task.
   transport: z.enum(["headless", "acp"]).optional(),
 }).refine((r) => Object.keys(r.env ?? {}).every((name) => credentialNames[r.cli].includes(name)),
@@ -121,9 +121,10 @@ export const Config = z.object({
   bootstrapCopy: z.array(Glob).default([]),
   bootstrapLink: z.array(Glob).default([]),
   testCommand: z.string().optional(),
-  // Spec §4: configurable auto-allow rules for safe reads inside the
+  // Spec `4: configurable auto-allow rules for safe reads inside the
   // cooperative PermissionBroker (tool names or ACP tool kinds).
   permissions: z.object({ autoAllowTools: z.array(z.string()).default([]) }).optional(),
+  tui: z.object({ mouseClickExpand: z.boolean().default(false) }).default({ mouseClickExpand: false }),
   theme: z.enum(["dark", "light", "mono"]).default("dark"),
   statusline: z.array(z.enum(["agents", "worktrees", "slots", "memory", "cpu", "usage"])).optional(),
   // The operator's own Ctrl+letter shortcuts for / commands. Ctrl+C and Ctrl+D keep their meaning.
@@ -169,7 +170,7 @@ export type TaskStatus =
   | "PENDING" | "WAIT_DEP" | "WAIT_SLOT" | "WAIT_PERM" | "RUNNING" | "RETRYING"
   | "DONE" | "FAILED" | "CANCELLED";
 
-/** Spec §2.3 permission_requests.decision: PENDING until an operator answers. */
+/** Spec `2.3 permission_requests.decision: PENDING until an operator answers. */
 export type PermissionDecision = "PENDING" | "ALLOW_ONCE" | "ALLOW_SWARM" | "DENY" | "SKIP";
 
 export type PermissionOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";

@@ -4,7 +4,7 @@ import { Config, type ToolCall } from "@nexus/protocol";
 import { render, workspace } from "@nexus/tui";
 import { plain, visibleWidth } from "../packages/tui/src/cells.ts";
 import { toolCall, toolTracker, unwrapShell, classifyCommand, summarizeOutput } from "../packages/adapters/src/tools.ts";
-import { renderTools } from "../packages/tui/src/tools-view.ts";
+import { renderTools, formatPreviewLines, toolState, toolKey, hitTool, toggleTool } from "../packages/tui/src/tools-view.ts";
 
 test("shell parsing respects quotes and refuses compound reads", () => {
   for (const shell of ["bash", "/bin/bash", "/bin/zsh", "sh"]) for (const flag of ["-lc", "-c"]) {
@@ -53,26 +53,32 @@ test("Codex updates retain the command, failure tail, elapsed time and real file
   expect(calls[0]).toMatchObject({ id:"t1",status:"running",title:"npm test" });
   expect(calls[1].title).toBe("npm test");
   expect(calls[2]).toMatchObject({status:"failed",exitCode:1,durationMs:1200});
-  const view = renderTools(calls.slice(2), 90, false, now).map(plain).join("\n");
-  expect(view).toContain("× Bash   npm test");
+  const view = renderTools(calls.slice(2), 90, toolState(), now).map(plain).join("\n");
+  expect(view).toMatch(/× Bash\s+npm test/);
   expect(view).toContain("exit 1 · 1.2s");
   expect(view).toContain("last");
   expect(view).not.toMatch(/omit|command_execution|file_change|\+0 -0/);
   expect(view).toMatch(/Write\s+a[\s\S]+Edit\s+b\s+\+2 -1[\s\S]+Delete\s+c/);
   const many = toolCall("f","Tool",{ changes: Array.from({length:7},(_,i)=>({kind:"add",path:"file"+i})) },"completed");
-  expect(renderTools([many], 80, false, now).map(plain).join("\n")).toContain("+2 more files");
+  expect(renderTools([many], 80, toolState(), now).map(plain).join("\n")).toContain("file6");
 });
 
 test("groups stop at prose, changes, failures and the end of each turn", () => {
   const items = [bash("pwd","hidden"),bash("ls"),bash("git status"), "O‘zbekcha matn", bash("cat"),bash("ls"),
     {...bash("file"),kind:"Edit" as const}, {...bash("bad"),status:"failed" as const}, bash("one"), bash("two")];
-  const rows = renderTools(items,80,false,0).map(plain).join("\n");
+  const rows = renderTools(items,80,toolState(),0).map(plain).join("\n");
   expect(rows.match(/Ran 3 commands/g)).toHaveLength(1);
-  expect(rows).toMatch(/├─ ✓ pwd[\s\S]*└─ ✓ git status[\s\S]*O‘zbekcha matn[\s\S]*Edit[\s\S]*× Bash/);
+  expect(rows).toMatch(/Ran 3 commands[\s\S]*O‘zbekcha matn[\s\S]*Edit[\s\S]*× Bash/);
   expect(rows).not.toContain("hidden");
-  expect(renderTools(items,80,true,0).map(plain).join("\n")).toContain("hidden");
-  const long = bash("ls", Array(74).fill("data").join("\n"));
-  expect(renderTools([long],80,true,0).map(plain).at(-1)).toContain("24 lines omitted");
+  const view = toolState();
+  renderTools(items, 80, view, 0);
+  toggleTool(view, view.toolOrder[0]);
+  const nested = renderTools(items, 80, view, 0).map(plain).join("\n");
+  expect(nested).toContain("hidden");
+  expect(nested).toContain("▸ ● Bash");
+  const long = bash("ls", Array(224).fill("data").join("\n"));
+  toggleTool(view, "ls");
+  expect(renderTools([long],80,view,0).map(plain).join("\n")).toContain("25 more lines truncated");
 });
 
 test("different agent streams retain native IDs", () => {
@@ -88,10 +94,75 @@ test("real chat frames have a right aligned hint, unicode prose and bounded expa
   const ui = workspace("/demo","main","/tmp/config.json",Config.parse({}));
   ui.chat.push({agent:"codex",question:"hi",reply:"",pending:true,parts:["O‘zbekcha 界",bash("ls","a\nb\nc")]});
   for (const width of [64,80,120,160]) for (const expanded of [false,true]) {
-    ui.showToolOutput = expanded;
+    if (expanded) ui.expandedIds.add("0:ls"); else ui.expandedIds.clear();
     const rows = render(ui,width,32,true).lines.map(plain);
     expect(rows.every((s) => visibleWidth(s) === width)).toBe(true);
     expect(rows.join("\n")).toContain("O‘zbekcha 界");
-    expect(rows.join("\n")).toContain("ctrl+o " + (expanded ? "collapse" : "expand") + " tool output");
+    expect(rows.join("\n")).toContain("Enter expand");
+  }
+});
+
+test("two-line previews fit ANSI, emoji and Uzbek text and count only hidden rows", () => {
+  const item = toolCall("cmd", "Tool", {command:"/bin/bash -lc 'python - <<EOF\nfirst\nsecond\nthird\nEOF'",aggregated_output:"done"},"completed");
+  const preview = formatPreviewLines(item, 25);
+  expect(preview.headerTitle).toBe("python - <<EOF");
+  expect(preview.previewLines).toEqual(["first","second"]);
+  expect(preview.hiddenLineCount).toBe(3);
+  const read = { ...bash("src/a\nb", "\n\x1b[31mO‘zbekcha 👩‍💻界界\x1b[0m\n\nsalom\nthird\n"), kind: "Read" as const };
+  const result = formatPreviewLines(read, 11);
+  expect(result.headerTitle).not.toMatch(/[\r\n]/);
+  expect(result.previewLines).toHaveLength(2);
+  expect(result.previewLines.every(s => visibleWidth(s) <= 11 && !s.includes("\x1b"))).toBe(true);
+  expect(result.hiddenLineCount).toBe(1);
+  expect(formatPreviewLines({...read,output:"",lineCount:128},60).previewLines).toEqual([]);
+  const edit = { ...bash("a.ts"),kind:"Edit" as const,diff:"diff --git a b\nindex aaa\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n context\n+another" };
+  expect(formatPreviewLines(edit,80)).toMatchObject({previewLines:["-old","+new"],hiddenLineCount:1});
+  expect(formatPreviewLines({...bash("bad","earlier\nlast1\n\nlast2\n"),exitCode:2},80)).toMatchObject({previewLines:["last1","last2"],hiddenLineCount:1});
+  expect(formatPreviewLines(bash("ls"), 20).hiddenLineCount).toBe(0);
+});
+
+test("click and Tab select one item, Ctrl+O explicitly opens and closes all items", () => {
+  const view = toolState();
+  const list = [bash("one","a\nb\nc"), bash("two","d\ne\nf")];
+  const draw = () => {
+    view.toolRows = []; view.toolOrder = []; view.allToolIds = [];
+    return renderTools(list, 80, view, 0).map(plain).join("\n");
+  };
+  draw();
+  const second = view.toolRows[1];
+  expect(hitTool(view.toolRows, second.endRow)).toBe("two");
+  expect(hitTool(view.toolRows, second.endRow + 1)).toBeUndefined();
+  toolKey(view, {clickRow: second.startRow});
+  expect(view.expandedIds).toEqual(new Set(["two"]));
+  expect(draw()).toContain("│ f");
+  expect(draw()).not.toContain("│ c");
+  toolKey(view, {name:"return"});
+  toolKey(view, {name:"tab",shift:true});
+  toolKey(view, {name:"space"});
+  expect(view.expandedIds).toEqual(new Set(["one"]));
+  toolKey(view, {name:"o",ctrl:true});
+  expect(view.expandedIds.size).toBe(0);
+  toolKey(view, {name:"o",ctrl:true});
+  expect(view.expandedIds).toEqual(new Set(["one","two"]));
+});
+
+test("resizing and scrolling recompute visible, one-based tool ranges", () => {
+  const ui = workspace("/project","main","/tmp/cfg",Config.parse({}));
+  ui.chat.push({question:"Assalomu alaykum",agent:"codex",pending:false,reply:"done",
+    parts:[bash("x", "界".repeat(80)), "a\n".repeat(28),bash("y","a\nb\nc")]});
+  for (const [cols,rows] of [[80,24],[160,48],[120,36]]) {
+    ui.scroll = 0;
+    const all = render(ui,cols,rows,false).lines.slice(-rows);
+    for (const range of ui.toolRows) {
+      expect(range.startRow).toBeGreaterThanOrEqual(1);
+      expect(range.endRow).toBeLessThanOrEqual(rows);
+      expect(all[range.startRow - 1]).toContain("Bash");
+    }
+    expect(hitTool(ui.toolRows, ui.toolRows.at(-1)!.endRow)).toBe("0:y");
+    ui.scroll = 500;
+    const up = render(ui,cols,rows,false).lines.slice(-rows);
+    const first = ui.toolRows[0];
+    expect(first.id).toBe("0:x");
+    expect(up[first.startRow - 1]).toContain("Bash");
   }
 });

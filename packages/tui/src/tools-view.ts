@@ -1,3 +1,4 @@
+import { markdown } from "./markdown.ts";
 import type { ToolCall } from "@nexus/protocol";
 import { clean, fg, fit, pad, visibleWidth, wrap } from "./cells.ts";
 
@@ -11,22 +12,39 @@ const single = (s: string) => clean(s.replace(/\r?\n/g, " ↵ ")).replace(/\s+/g
 const command = (item: ToolCall) => item.command ?? item.rawCommand ?? item.title;
 const countText = (n: number) => n + (n === 1 ? " line" : " lines");
 
+// Calls are replaced on each stream update. Keep the cache weak and key it by content
+// too, since an interrupted turn can mark an object failed in place.
+const sources = new WeakMap<ToolCall, {
+  key: unknown[]; cmd: string[]; rows: string[]; result: string[]; total: number; fileLines: number;
+}>();
 function source(item: ToolCall) {
+  const key = [item.kind, command(item), item.output, item.diff, item.status, item.exitCode, item.summary];
+  const prior = sources.get(item);
+  if (prior && key.every((v, i) => v === prior.key[i])) return prior;
   const cmd = item.kind === "Bash" ? split(command(item)) : [];
-  const rows = split(item.diff ?? item.output);
-  const relevant = editing(item) && !error(item) ? rows.filter((s) => /^[+-]/.test(s) && !/^(?:\+\+\+ |--- )/.test(s)) : rows;
-  const result = relevant.map(clean).filter((s) => s.trim());
-  if (cmd.length > 1 && !error(item)) result.unshift(...cmd.slice(1).map(clean).filter((s) => s.trim()));
-  if (!result.length && item.kind === "Read" && item.lineCount != null) result.push(countText(item.lineCount));
-  if (!result.length && ["Search","Read"].includes(item.kind) && item.summary) result.push(single(item.summary));
-  return { rows, cmd, result };
+  const rows = split(error(item) ? item.output ?? item.diff : item.diff ?? item.output);
+  const result: string[] = [];
+  let total = 0;
+  function consider(line: string) {
+    if (!line.trim()) return;
+    if (editing(item) && !error(item) && (!/^[+-]/.test(line) || /^(?:\+\+\+ |--- )/.test(line))) return;
+    total++;
+    if (result.length < 2) result.push(line);
+    else if (error(item)) { result[0] = result[1]; result[1] = line; }
+  }
+  if (!error(item)) for (let i = 1; i < cmd.length; i++) consider(clean(cmd[i]));
+  for (const row of rows) consider(clean(row));
+  if (!result.length && !error(item) && item.kind === "Search" && item.summary) result.push(single(item.summary));
+  const value = { rows, cmd, result, key, total: Math.max(total, result.length), fileLines: rows.length };
+  sources.set(item, value);
+  return value;
 }
 
 export function formatPreviewLines(item: ToolCall, maxCols: number) {
-  const { cmd, result } = source(item);
+  const { cmd, result, total } = source(item);
   const title = item.kind === "Bash" ? cmd[0] ?? item.title : item.title;
   const previewLines = (error(item) ? result.slice(-2) : result.slice(0, 2)).map((s) => fit(s, maxCols));
-  return { headerTitle: fit(single(title), maxCols), previewLines, hiddenLineCount: result.length - previewLines.length };
+  return { headerTitle: fit(single(title), maxCols), previewLines, hiddenLineCount: total - previewLines.length };
 }
 
 export interface ToolRange { id: string; startRow: number; endRow: number }
@@ -35,8 +53,13 @@ export interface ToolView {
   toolRows: ToolRange[];
   toolFocus?: string;
   toolAnchor?: number;
+  toolOrder: string[];
+  allToolIds: string[];
+  toolTop: number;
+  toolHeight: number;
+  toolOffset: number;
 }
-export const toolState = (): ToolView => ({ expandedIds: new Set(), toolRows: [] });
+export const toolState = (): ToolView => ({ expandedIds: new Set(), toolRows: [], toolOrder: [], allToolIds: [], toolTop: 0, toolHeight: 0, toolOffset: 0 });
 export const hitTool = (rows: ToolRange[], row: number) => rows.find((r) => row >= r.startRow && row <= r.endRow)?.id;
 
 export function toggleTool(state: ToolView, id: string) {
@@ -47,21 +70,22 @@ export function toggleTool(state: ToolView, id: string) {
 
 function details(item: ToolCall, width: number) {
   const { cmd, rows } = source(item);
-  const all = [...(item.kind === "Bash" ? cmd : item.command ? split(item.command) : []), ...rows];
+  const commands = item.kind === "Bash" ? cmd : item.command ? split(item.command) : [];
+  const total = commands.length + rows.length;
   const out: string[] = [];
-  for (const line of all.slice(0, 200)) {
-    if (out.length >= 200) break;
-    const text = clean(line);
+  let i = 0;
+  for (; i < total && out.length < 200; i++) {
+    const text = clean(i < commands.length ? commands[i] : rows[i - commands.length]);
+    const room = 200 - out.length;
     if (visibleWidth(text) <= width) out.push(text);
     else {
-      // Limit the work even for megabytes of single-line JSON.
-      const room = 200 - out.length;
       const sample = fit(text, width * room);
-      out.push(...wrap(sample, width).slice(0, room));
-      if (sample !== text) { out.push("… remaining text truncated"); break; }
+      const wrapped = wrap(sample, width);
+      out.push(...wrapped.slice(0, room));
+      if (sample !== text || wrapped.length > room) out[199] = fit((out[199] ?? "") + "…", width);
     }
   }
-  if (all.length > 200) out.push("… +" + (all.length - 200) + " more lines truncated");
+  if (total > i) out.push("… +" + (total - i) + " more lines truncated");
   return out;
 }
 
@@ -80,6 +104,8 @@ export function renderTools(parts: (string | ToolCall)[], w: number, view: ToolV
   const space = () => { if (lines.length && lines.at(-1)?.trim()) lines.push(""); };
   function entry(id: string, indent: string, draw: (open: boolean, focused: boolean) => void) {
     const startRow = offset + lines.length;
+    view.toolOrder.push(id);
+    view.allToolIds.push(id);
     const open = view.expandedIds.has(id), focused = view.toolFocus === id;
     const n = lines.length;
     draw(open, focused);
@@ -91,12 +117,12 @@ export function renderTools(parts: (string | ToolCall)[], w: number, view: ToolV
     const width = w - visibleWidth(margin) - 11;
     entry(prefix + item.id, margin, (open, focused) => {
       const bad = error(item), running = item.status === "running";
-      const tone = bad ? "red" : running ? "teal" : "blue";
+      const tone = bad ? "red" : running || focused ? "teal" : "blue";
       const bullet = bad ? "×" : running ? spinner[Math.floor(now / 120) % spinner.length] : "●";
       const stats = item.diffStats;
-      const badge = stats ? "   " + fg("green", "+" + stats.added) + " " + fg("red", "-" + stats.removed) : "";
+      const badge = stats && (stats.added || stats.removed) ? "   " + fg("green", "+" + stats.added) + " " + fg("red", "-" + stats.removed) : "";
       const note = bad ? item.summary ?? (item.exitCode ? "exit " + item.exitCode : "failed") :
-        item.kind === "Read" && item.output ? countText(split(item.output).length) :
+        item.kind === "Read" && (item.output || item.lineCount != null) ? countText(item.lineCount ?? source(item).fileLines) :
         item.kind === "Bash" && item.durationMs != null ? (item.durationMs / 1000).toFixed(1) + "s" : "";
       const suffix = badge || (note ? "   " + fg(bad ? "red" : "dim", fit(single(note), Math.floor(width / 2))) : "");
       const room = Math.max(1, width - visibleWidth(suffix));
@@ -119,7 +145,7 @@ export function renderTools(parts: (string | ToolCall)[], w: number, view: ToolV
     const item = parts[i];
     if (typeof item === "string") {
       space();
-      for (const s of item.split("\n")) for (const line of wrap(clean(s), w - 3))
+      for (const line of markdown(item, w - 3))
         lines.push("  " + (failed && i === parts.length - 1 ? fg("red", line) : line));
       continue;
     }
@@ -132,11 +158,48 @@ export function renderTools(parts: (string | ToolCall)[], w: number, view: ToolV
         lines.push(fg("blue", "● Ran " + calls.length + " commands") + muted(open ? "  (click to collapse)" : "  (click or Enter to expand)"));
       });
       if (view.expandedIds.has(prefix + "group:" + item.id)) calls.forEach((c) => row(c, true));
+      else for (const c of calls) view.allToolIds.push(prefix + c.id);
       i = end - 1;
       continue;
     }
     if (typeof parts[i - 1] === "string" || !i) space();
     for (const file of files(item)) row(file);
   }
-  return lines;
+  return lines.map((s) => fit(s, w));
+}
+
+/** Keyboard selection and mouse selection use the same visible, one-based coordinates. */
+export function toolKey(view: ToolView, key: {name?: string; shift?: boolean; ctrl?: boolean; text?: string; clickRow?: number}) {
+  if (!view.toolOrder.length) return false;
+  if (key.clickRow != null) {
+    const id = hitTool(view.toolRows, key.clickRow);
+    if (id) toggleTool(view, id);
+    else view.toolFocus = undefined;
+    return true;
+  }
+  if (key.ctrl && key.name === "o") {
+    if (view.expandedIds.size) view.expandedIds.clear();
+    else for (const id of view.allToolIds) view.expandedIds.add(id);
+    view.toolFocus = undefined;
+    view.toolAnchor = undefined;
+    return true;
+  }
+  if (key.name === "tab") {
+    const order = view.toolOrder;
+    const current = view.toolFocus ? order.indexOf(view.toolFocus) : -1;
+    const selected = current < 0 ? (key.shift ? view.toolRows.at(-1) : view.toolRows[0])?.id : undefined;
+    view.toolFocus = selected ?? order[(current + order.length + (key.shift ? -1 : 1)) % order.length];
+    if (!view.toolRows.some((r) => r.id === view.toolFocus)) view.toolAnchor = view.toolTop + 1;
+    return true;
+  }
+  if (!view.toolFocus) return false;
+  if (key.name === "return" || key.name === "space") {
+    toggleTool(view, view.toolFocus);
+    return true;
+  }
+  if (key.name === "escape" || key.text || key.name === "up" || key.name === "down") {
+    view.toolFocus = undefined;
+    return key.name === "escape";
+  }
+  return false;
 }

@@ -1,3 +1,4 @@
+import { toolState } from "./tools-view.ts";
 import { spawn } from "node:child_process";
 import {
   accountStatus, addAccount, discoverAgents, discoverHooks, dropAccount, hasOwnSignIn, interactive, labels, listAccounts, loginMethods,
@@ -367,6 +368,7 @@ export function everyday(ctx: Context) {
     if (!chat.length) throw new Error("Chat no longer available");
     ctx.forgetPlan();
     ui.chatId = id;
+    Object.assign(ui, toolState(), { toolFocus: undefined, toolAnchor: undefined });
     ui.chat = chat;
     open("home");
   }

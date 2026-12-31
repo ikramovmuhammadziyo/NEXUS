@@ -1,3 +1,4 @@
+import { toolKey, toolState } from "./tools-view.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -58,7 +59,7 @@ export async function runTui(options: TuiOptions) {
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
   const pending = new Set<Promise<void>>();
-  const term = terminal((w, h) => render(ui, w, h), handle, close);
+  const term = terminal((w, h) => render(ui, w, h), handle, close, ui.config.tui.mouseClickExpand);
   function task(job: Promise<unknown>) {
     const wrapped = job.then(() => {}, showError).finally(() => { pending.delete(wrapped); term.request(); });
     pending.add(wrapped);
@@ -345,6 +346,8 @@ export async function runTui(options: TuiOptions) {
     forgetPlan: () => {
       chatting?.abort();
       ui.chat = [];
+      Object.assign(ui, toolState(), { toolFocus: undefined, toolAnchor: undefined });
+      ui.queued.length = 0;
       ui.chatId = undefined;
       history.length = historyIndex = 0;
       planner?.abort();
@@ -356,7 +359,13 @@ export async function runTui(options: TuiOptions) {
   });
 
   async function chat(text: string) {
-    if (chatting || ui.engine.busy || ui.planning) { ui.prompt.set(text); throw new Error("Wait for the current work or use /btw for a side question"); }
+    if (chatting) {
+      if (ui.queued.length >= 10) { ui.prompt.set(text); throw new Error("Message queue is full"); }
+      ui.queued.push(text);
+      ui.notice = "Queued · " + ui.queued.length + " · Esc to edit";
+      return;
+    }
+    if (ui.engine.busy || ui.planning) { ui.prompt.set(text); throw new Error("Wait for the current work or use /btw for a side question"); }
     const controller = new AbortController();
     const prior = ui.chat.filter((m) => !m.failed).slice(-12).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-24000);
     const turn: Workspace["chat"][number] = { question: text, agent: who(ui.config.planner), reply: "", pending: true };
@@ -367,6 +376,7 @@ export async function runTui(options: TuiOptions) {
     const parts = turn.parts = [] as NonNullable<typeof turn.parts>;
     const positions = new Map<string, number>();
     open("home");
+    ui.toolFocus = ui.toolAnchor = undefined;
     try {
       const reply = await chatTurn(text, prior, root, structuredClone(ui.config), store, controller.signal,
         (chunk) => {
@@ -407,6 +417,7 @@ export async function runTui(options: TuiOptions) {
       chatting = undefined;
       store.saveTurn(root, id, turn, seq);
       refreshUsage();
+      if (!closed && !controller.signal.aborted && ui.queued.length) task(chat(ui.queued.shift()!));
     }
   }
 
@@ -592,6 +603,11 @@ export async function runTui(options: TuiOptions) {
   }
 
   function keypress(key: Press) {
+    if (key.clickRow !== undefined) {
+      if (ui.config.tui.mouseClickExpand && ui.screen === "home" && !ui.dialog && !ui.engine.pending.length)
+        toolKey(ui, key);
+      return;
+    }
     if (key.wheel) {
       if (ui.dialog) return;
       if (ui.engine.pending.length) ui.permScroll = Math.max(0, ui.permScroll + key.wheel);
@@ -605,14 +621,14 @@ export async function runTui(options: TuiOptions) {
     if (key.ctrl && key.name === "c") {
       if (Date.now() - lastInterrupt < 1500) return close();
       lastInterrupt = Date.now();
-      if (chatting) chatting.abort();
+      if (chatting) { chatting.abort(); ui.queued.length = 0; }
       else if (planner) planner.abort();
       else if (ui.engine.busy) send({ type: "cancel" });
       else { clearInput(); ui.dialog = undefined; }
       ui.notice = "Press Ctrl+C again to exit";
       return;
     }
-    if (key.ctrl && key.name === "o") { ui.showToolOutput = !ui.showToolOutput; return; }
+
     if (key.ctrl && key.name === "d" && !ui.prompt.value) return close();
     const delta = key.name === "up" ? -1 : key.name === "down" ? 1 : key.name === "pageup" ? -8 : key.name === "pagedown" ? 8 : 0;
     const armed = deliberate(quietSince, Date.now());
@@ -626,6 +642,13 @@ export async function runTui(options: TuiOptions) {
       return;
     }
     if (ui.dialog) return dialogKey(ui, key);
+    if (ui.screen === "home" && ui.chat.length && key.ctrl && key.name === "o" && !ui.config.keys["ctrl+o"] && !key.paste)
+      return void toolKey(ui, key);
+    if (ui.screen === "home" && ui.chat.length && !ui.prompt.value && !key.paste) {
+      if (!key.ctrl && toolKey(ui, key)) return;
+      if (key.name === "escape" && ui.queued.length) { ui.prompt.set(ui.queued.pop()!); return; }
+      if (key.name === "escape" && chatting) { chatting.abort(); return; }
+    }
     const bound = key.ctrl ? ui.config.keys["ctrl+" + key.name] : undefined;
     if (bound && ui.screen !== "onboarding") return command(bound);
     if (key.name === "tab" && key.shift && ui.screen !== "onboarding" && !(ui.screen === "logs" && !ui.prompt.value))
