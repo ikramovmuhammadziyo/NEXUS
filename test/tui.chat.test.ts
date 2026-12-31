@@ -1,4 +1,5 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { stripVTControlCharacters } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -38,12 +39,13 @@ if (!args.includes("--input-format") && !args.includes("--version") && args[0] !
   const output = Object.assign(new PassThrough(), { columns: 130, rows: 40 });
   let screen = "";
   output.on("data", (chunk) => { screen = (screen + chunk).slice(-80_000); });
+  const visible = () => stripVTControlCharacters(screen);
   const stdin = vi.spyOn(process, "stdin", "get").mockReturnValue(input as any);
   const stdout = vi.spyOn(process, "stdout", "get").mockReturnValue(output as any);
   vi.stubEnv("PATH", data);
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const type = async (text: string) => { for (const key of text) { input.write(key); await pause(4); } await pause(50); };
-  const shows = async (text: string) => { for (let i = 0; i < 120 && !screen.includes(text); i++) await pause(30); expect(screen).toContain(text); };
+  const shows = async (text: string) => { for (let i = 0; i < 120 && !visible().includes(text); i++) await pause(30); expect(visible()).toContain(text); };
   try {
     const session = runTui({ root: data, branch: "main", store, config, engine, dataDir: data, configPath: join(data, "config.json") });
     await pause(350);
@@ -53,9 +55,9 @@ if (!args.includes("--input-format") && !args.includes("--version") && args[0] !
     await shows("↓ 12.0k ↑ 500");
     await shows("$0.0200");
     await shows("ctx 12.5k/200k 6%");
-    expect(screen).toContain("reasoning hidden");
-    expect(screen).not.toContain("private scratch");
-    expect(screen).toContain("Bash");
+    expect(visible()).toContain("reasoning hidden");
+    expect(visible()).not.toContain("private scratch");
+    expect(visible()).toContain("Bash");
 
     await pause(200);
     input.write("\x12");
@@ -63,7 +65,7 @@ if (!args.includes("--input-format") && !args.includes("--version") && args[0] !
     await type("Salom");
     await type("\r");
     await pause(120);
-    expect(screen).toContain("Salom");
+    expect(visible()).toContain("Salom");
     input.write("\x15"); // Ctrl+U clears the prompt
     await type("/exit\r");
     await session;
