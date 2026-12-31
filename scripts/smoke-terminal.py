@@ -238,7 +238,7 @@ esac
         if not opts.swarm:
             expect("Enter a goal")
             key("/login\r")
-            expect("Enter sign in or add a key", 40)
+            expect("Enter sign in or add", 40)
             key("\x1b")
         key("/doctor\r")
         expect("worktrees supported", 30)

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  adapters as realAdapters, lendSkills, llamaReady, LLAMA_ENDPOINT, localProvider, probeModels,
+  adapters as realAdapters, lendSkills, seatKey, llamaReady, LLAMA_ENDPOINT, localProvider, probeModels,
   runAcpAgent, runAgent, sharedServers, sharedSkills, SKILLS_DIR, type AgentAdapter, type RunResult,
 } from "@nexus/adapters";
 import type {
@@ -11,7 +11,7 @@ import { redact, type Store } from "@nexus/storage";
 import { bootstrapFiles } from "./bootstrap.ts";
 import { runCommand } from "./command.ts";
 import { addWorktree, commitAll, exclude, git, gitNoHooks, openRepo } from "./git.ts";
-import { nextStandIn, readyAgents, spentAgents, who, type ReadyAgents } from "./handover.ts";
+import { liveProbe, nextAccount, nextStandIn, noProbe, noteLimit, readyAgents, spentAgents, who, type AccountProbe, type ReadyAgents } from "./handover.ts";
 import { runLog } from "./log.ts";
 import { annotate } from "./notes.ts";
 import { sharedMemory } from "./memory.ts";
@@ -34,6 +34,8 @@ export interface RunOptions {
   llamaReady?: () => Promise<boolean>;
   /** Who could take over from a rate-limited agent. Fake adapters have no one unless this says so. */
   readyAgents?: ReadyAgents;
+  /** How sign-ins and their limits are checked before switching to them. */
+  probe?: AccountProbe;
   onRun?: (runId: string) => void;
   onPermission?: PermissionPrompt;
   onStatus?: (taskId: string, status: TaskStatus, detail?: string) => void;
@@ -117,6 +119,7 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
   if (skills.length) await exclude(root, `/${SKILLS_DIR}/`);
   const spent = spentAgents(store);
   let ready: Promise<CliName[]> | undefined;
+  const probe = options.probe ?? (options.adapters ? noProbe : liveProbe);
   const others: ReadyAgents = () => ready ??= (options.readyAgents ?? (options.adapters ? async () => [] : readyAgents))(config);
   const tasks = new Map(run.tasks.map((t) => [t.id, t.status]));
   const set = (id: string, status: TaskStatus, detail?: string) => {
@@ -141,11 +144,12 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
     };
     const free = () => { release?.(); release = undefined; };
     let resetAt = 0;
+    let tookOver = false;
     const onEvent = (event: AgentEvent, raw: string) => {
       const entry = log.append(id, event, raw);
       if (event.type === "usage") store.addUsage(role.cli, role.model, runId, id, event);
       if (event.type === "quota") {
-        store.quota(role.cli, event);
+        store.quota(seatKey(role.cli, role.account), event);
         if (event.utilization >= 1) resetAt = event.resetsAt < 1e12 ? event.resetsAt * 1000 : event.resetsAt;
       }
       options.onEvent?.(id, entry.event);
@@ -165,7 +169,10 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
       const from = role;
       role = to;
       local = localProvider(role, endpoint);
-      store.event(runId, id, "handover", { from: { cli: from.cli, model: from.model, effort: from.effort }, to: { cli: to.cli, model: to.model, effort: to.effort } });
+      resetAt = 0;
+      tookOver = true;
+      const named = (r: RoleConfig) => ({ cli: r.cli, account: r.account, model: r.model, effort: r.effort });
+      store.event(runId, id, "handover", { from: named(from), to: named(to) });
       store.addMemory(runId, id, "nexus", `${who(from)} hit its limit on "${task.title}"; ${who(to)} is taking over.`);
     };
     const attempt = async (): Promise<RunResult> => {
@@ -175,6 +182,7 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
         cwd: path!, role, local, signal: worker, dataDir: store.directory, timeoutMs: config.taskTimeoutMs, onEvent, onPermission,
         mcp, autoCompact: config.autoCompact, auto: config.mode === "auto",
         prompt: [role.instructions, task.prompt, sharedMemory(store, root, runId, task.dependsOn), borrowed,
+          tookOver ? "Another agent began this task here and ran out of limit. Check `git status`, keep what is sound and finish the rest." : "",
           original.readOnly ? "Read-only review. Do not edit files or commit. Report your findings." :
             `Only create or edit files matching: ${task.paths.join(", ")}. Work inside the current directory. Do not commit.`,
           "If you have a todo or plan tool, record your steps in it and keep it updated.",
@@ -184,14 +192,21 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
         onExit: (code: number | null) => store.processInfo(runId, id, null, code),
       };
       const r = role.transport === "acp" ? await runAcpAgent(request) : await runAgent(adapters[role.cli], request);
-      if (r.rateLimited) store.addRateLimit(role.cli, role.model, runId, id);
+      if (r.rateLimited) {
+        store.addRateLimit(role.cli, role.model, runId, id);
+        await noteLimit(store, role, r.error, spent, probe);
+      } else if (r.ok) {
+        // A retry that worked shows the limit was a passing one.
+        spent.delete(seatKey(role.cli, role.account));
+        store.forgetLimit(seatKey(role.cli, role.account), "limit");
+      }
       return r;
     };
 
     try {
       // An agent that already ran out in this run is not worth starting again.
-      if (spent.has(role.cli)) {
-        const next = await nextStandIn(config, original, store, spent, others);
+      if (spent.has(seatKey(role.cli, role.account))) {
+        const next = await nextStandIn(config, original, store, spent, others, role, probe);
         if (next) handOver(next);
       }
       await reserve();
@@ -209,6 +224,22 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
         store.event(runId, id, "bootstrap_warning", { message: problem });
       if (config.bootstrapCommand) await runCommand(config.bootstrapCommand, path!, config.taskTimeoutMs, worker);
       let result = await attempt();
+      const switchTo = async (next: RoleConfig) => {
+        free();
+        const notice = `${who(role)} limit → ${who(next)}`;
+        set(id, "RETRYING", notice);
+        handOver(next);
+        store.assign(runId, id, role);
+        await reserve(notice);
+        set(id, "RUNNING", notice);
+        result = await attempt();
+      };
+      // Another sign-in of the same agent costs nothing to try, so it comes before any waiting.
+      while (result.rateLimited) {
+        const next = await nextAccount(config, role, store, spent, probe);
+        if (!next) break;
+        await switchTo(next);
+      }
       for (let n = 0; result.rateLimited && n < config.maxRetries; n++) {
         free();
         const resetDelay = resetAt - Date.now();
@@ -220,19 +251,10 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
         set(id, "RUNNING", `retry ${n + 1}`);
         result = await attempt();
       }
-      if (result.rateLimited) spent.add(role.cli);
       while (result.rateLimited) {
-        const next = await nextStandIn(config, original, store, spent, others);
+        const next = await nextStandIn(config, original, store, spent, others, role, probe);
         if (!next) break;
-        free();
-        const notice = `${who(role)} limit → ${who(next)}`;
-        set(id, "RETRYING", notice);
-        handOver(next);
-        store.assign(runId, id, role);
-        await reserve(notice);
-        set(id, "RUNNING", notice);
-        result = await attempt();
-        if (result.rateLimited) spent.add(role.cli);
+        await switchTo(next);
       }
       const fallback = config.fallback;
       if (result.rateLimited && fallback && (fallback.cli !== role.cli || fallback.model !== role.model)) {
@@ -244,7 +266,7 @@ async function dispatch(options: RunOptions, run: RunRecord, retry: boolean): Pr
           throw new Error(`${result.error ?? "rate limited"} (llama-server unreachable: fallback skipped)`);
         }
         store.addMemory(runId, id, role.cli, `Rate limited. ${fallback.cli} will continue from the partial work in this worktree.`);
-        const limited = { cli: role.cli, model: role.model, effort: role.effort };
+        const limited = { cli: role.cli, account: role.account, model: role.model, effort: role.effort };
         role = { ...fallback, paths: original.paths, instructions: original.instructions, readOnly: original.readOnly };
         local = undefined;
         if (role.cli === "opencode" && (role.model || !options.adapters?.opencode)) {

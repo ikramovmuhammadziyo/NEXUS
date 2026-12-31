@@ -212,7 +212,8 @@ export async function runTui(options: TuiOptions) {
     ui.engine = state;
     for (const t of state.run?.tasks ?? []) {
       const before = old.run?.runId === state.run!.runId ? old.run.tasks.find((o) => o.id === t.id) : undefined;
-      if (t.replaced && before && before.cli !== t.cli) ui.notice = `${before.cli} hit its limit — ${who(t)} took over ${t.id}`;
+      if (t.replaced && before && (before.cli !== t.cli || before.account !== t.account))
+        ui.notice = `${before.cli}${before.account ? " · " + before.account : ""} hit its limit — ${who(t)} took over ${t.id}`;
     }
     if (state.run && old.run?.runId !== state.run.runId) {
       ui.worker = 0;

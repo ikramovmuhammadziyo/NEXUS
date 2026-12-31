@@ -42,7 +42,8 @@ export function loadRun(db: DatabaseSync, runId: string): RunRecord | undefined 
     .all(runId, kind).map((e) => [String(e.task_id), JSON.parse(String(e.payload_json))]));
   const agents = latest("agent"), handovers = latest("handover");
   const tasks = rows.map((t): TaskRecord => ({
-    effort: agents.get(String(t.task_id))?.effort, replaced: handovers.get(String(t.task_id))?.from,
+    effort: agents.get(String(t.task_id))?.effort, account: agents.get(String(t.task_id))?.account,
+    replaced: handovers.get(String(t.task_id))?.from,
     id: String(t.task_id), title: String(t.title), role: String(t.role), prompt: String(t.prompt),
     paths: JSON.parse(String(t.allowed_paths_json)), dependsOn: JSON.parse(String(t.depends_on_json)),
     cli: t.assigned_cli as TaskRecord["cli"], model: optionalString(t.assigned_model),

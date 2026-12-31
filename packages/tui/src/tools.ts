@@ -16,7 +16,7 @@ export const modeHelp: Record<Mode, string> = {
   auto: "Plans run at once. Workers can approve their own commands.",
 };
 export const modeTag = (mode: Mode) => fg(mode === "plan" ? "teal" : mode === "accept" ? "green" : "amber",
-  (mode === "plan" ? "Ⅱ " : "▸▸ ") + modeName[mode] + " (shift+tab)");
+  (mode === "plan" ? "‖ " : "▸▸ ") + modeName[mode] + " (shift+tab)");
 
 /* /autocompact */
 

@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import {
-  accountStatus, discoverAgents, discoverHooks, interactive, labels, loginMethods, logoutArgs, removeKeys,
-  saveKey, sendKey, type Account, type LoginMethod,
+  accountStatus, addAccount, discoverAgents, discoverHooks, dropAccount, hasOwnSignIn, interactive, labels, listAccounts, loginMethods,
+  logoutArgs, readLimits, removeKeys, saveKey, seatKey, sendKey, type Account, type LoginMethod,
 } from "@nexus/adapters";
 import {
   archiveRun, checkChange, checkHealth, git, lastMerge, MEMORY_BLOCK, pastRuns, pickReviewer, previewDiff, reconcile, removeRun,
-  renameRun, revertMerge, runName, workingDiff, who, type CheckKind, type EngineAction,
+  renameRun, revertMerge, runName, sameSubscription, workingDiff, who, type CheckKind, type EngineAction,
 } from "@nexus/core";
 import { CliName, type Config, type Plan, type RunRecord } from "@nexus/protocol";
 import type { Store } from "@nexus/storage";
@@ -19,6 +19,21 @@ import type { Press } from "./terminal.ts";
 const spinner = (ui: Workspace) => "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10];
 const windowed = (rows: string[], at: number, room: number) => rows.slice(Math.max(0, Math.min(at - room + 1, rows.length - room))).slice(0, room);
 const tone = { "signed in": "green", configured: "teal", "not signed in": "amber", unknown: "muted", "not installed": "dim" } as const;
+const accountName = (a: Account) => a.account ? `${a.cli} · ${a.account}` : a.cli;
+const spans: Record<string, string> = { five_hour: "5h", seven_day: "week" };
+const spentLimit = (a: Account) => a.limits?.some((l) => l.utilization >= 1);
+const resets = (at: number) => {
+  const [day, time] = new Date(at).toLocaleString("sv-SE").split(" ");
+  return (day === new Date().toLocaleString("sv-SE").split(" ")[0] ? "" : day!.slice(5) + " ") + time!.slice(0, 5);
+};
+/** What an account has left, where its CLI says; otherwise how it is signed in. */
+function meter(a: Account) {
+  if (a.same) return "same subscription as the first: adds no limit";
+  if (!a.limits?.length) return a.detail;
+  const spent = a.limits.filter((l) => l.utilization >= 1);
+  if (spent.length) return "limit reached · resets " + resets(Math.max(...spent.map((l) => l.resetsAt)));
+  return "used " + a.limits.map((l) => `${spans[l.window] ?? l.window} ${Math.round(l.utilization * 100)}%`).join(" · ");
+}
 
 export function accountsPanel(ui: Workspace, width: number, h: number) {
   const w = Math.min(width, 106), narrow = w < 90, roomy = h >= 18;
@@ -30,22 +45,23 @@ export function accountsPanel(ui: Workspace, width: number, h: number) {
   if (!ui.accounts) return panel(["", fg("teal", spinner(ui) + " Checking agent accounts…"), ""]);
   const rows = ui.accounts.map((a, i) => {
     const active = ui.enabled.has(a.cli) && a.state !== "not installed";
-    const row = fg(active ? "green" : "dim", active ? "[x] " : "[ ] ") + pad(labels[a.cli], 19) +
+    const mark = a.account ? "    " : fg(active ? "green" : "dim", active ? "[x] " : "[ ] ");
+    const row = mark + pad(a.account ? "└ " + a.account : labels[a.cli], 19) +
       fg(tone[a.state], pad((a.state === "signed in" ? "● " : a.state === "configured" ? "◉ " : "○ ") + a.state, 18)) +
-      (narrow ? "" : fg("muted", fit(clean(a.detail), w - 47)));
+      (narrow ? "" : fg(spentLimit(a) || a.same ? "amber" : "muted", fit(clean(meter(a)), w - 47)));
     return (i === ui.selected ? fg("green", "→ ") : "  ") + (i === ui.selected ? bg("selection", pad(row, w - 6)) : row);
   });
   const chosen = ui.accounts[ui.selected];
-  const out = ui.accounts.filter((a) => a.state === "not signed in").map((a) => a.cli);
-  const uncertain = ui.accounts.filter((a) => a.state === "unknown").map((a) => a.cli);
+  const out = ui.accounts.filter((a) => a.state === "not signed in").map(accountName);
+  const uncertain = ui.accounts.filter((a) => a.state === "unknown").map(accountName);
   return panel([
     ...(roomy ? ["", fg("muted", "  [x] Enabled    ·    Keys are checked when the agent runs."), ""] : []),
     fg("muted", pad("      Agent", 25) + pad("Account", 18) + (narrow ? "" : "Details")), rule(w - 4),
     ...windowed(rows, ui.selected, Math.max(1, h - (narrow ? 8 : 7) - (roomy ? 4 : 0))), rule(w - 4),
-    ...(chosen && narrow ? [fg("muted", clean(chosen.detail))] : []),
+    ...(chosen && narrow ? [fg("muted", clean(meter(chosen)))] : []),
     out.length ? fg("amber", "Not signed in: " + out.join(", ")) : uncertain.length ? fg("amber", "Unknown: " + uncertain.join(", ")) :
       fg("muted", "Choose an agent to manage its account."),
-    fg("teal", "Enter sign in or add a key  ·  X sign out"),
+    fg("teal", "Enter sign in or add  ·  X sign out  ·  A auto-switch: " + (ui.config.switchAccounts ? "on" : "off")),
     ...(roomy ? [""] : []),
   ]);
 }
@@ -142,58 +158,111 @@ export function everyday(ctx: Context) {
     const id = ++scan;
     ui.accounts = undefined;
     const agents = await discoverAgents();
-    const list = await Promise.all(agents.map((a) => accountStatus(a)));
+    const list = (await Promise.all(agents.map((a) => Promise.all([
+      accountStatus(a), ...(a.path ? listAccounts(a.cli).map((name) => accountStatus(a, undefined, name)) : []),
+    ])))).flat();
     if (id !== scan) return;
     ui.agents = agents;
     ui.accounts = list;
     ctx.refresh();
+    task(measure(list, id));
     return list;
   }
 
-  async function handOver(cli: CliName, args: string[], instruction?: string) {
-    const program = interactive(cli, args);
+  /** Filled in once the list is up: asking a CLI for its limits takes a few seconds. */
+  async function measure(list: Account[], id: number) {
+    await Promise.all(list.filter((a) => a.state === "signed in" && (a.cli === "claude" || a.cli === "codex")).map(async (a) => {
+      const report = await readLimits(a.cli, a.account);
+      if (report) { a.limits = report.limits; store.setLimits(seatKey(a.cli, a.account), report.limits); }
+      if (a.account && await sameSubscription(a.cli, a.account)) a.same = true;
+      if (id === scan) ctx.refresh();
+    }));
+  }
+
+  async function handOver(cli: CliName, args: string[], instruction?: string, account?: string) {
+    const program = interactive(cli, args, account);
     await ctx.lend(() => new Promise<void>((resolve, reject) => {
-      process.stdout.write(`\nNEXUS: running "${[cli, ...args].join(" ")}". ${instruction ?? "You come back here when it ends."}\n\n`);
+      process.stdout.write(`\nNEXUS: running "${[cli, ...args].join(" ")}"${account ? " for the account " + account : ""}. ${instruction ?? "You come back here when it ends."}\n\n`);
       const child = spawn(program.cmd, program.args, { stdio: "inherit", env: program.env, cwd: root });
       child.once("error", reject);
       child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${cli} account setup was cancelled or failed`)));
     }));
   }
 
-  async function recheck(cli: CliName) {
+  async function recheck(cli: CliName, account?: string) {
     delete ui.models[cli];
     const list = await accounts();
     if (!list || ui.screen !== "accounts") return;
-    const now = list.find((a: Account) => a.cli === cli)!;
-    if (ui.previous === "onboarding") {
+    const at = list.findIndex((a) => a.cli === cli && a.account === account);
+    const now = list[at]!;
+    ui.selected = at;
+    if (!account && ui.previous === "onboarding") {
       if (ui.agents.some((a) => a.cli === cli && a.status === "Ready")) ui.enabled.add(cli);
       else ui.enabled.delete(cli);
     }
-    ui.notice = `${cli}: ${now.state} · ${now.detail}`;
+    ui.notice = `${accountName(now)}: ${now.state} · ${now.detail}`;
   }
 
-  function use(cli: CliName, method: LoginMethod) {
-    if (method.args) return task(handOver(cli, method.args, method.instruction).then(() => recheck(cli)));
+  // The browser decides which account signs in, not NEXUS.
+  const another = "The browser signs in the account it already has open: sign out there first, or open the link in a private window.";
+
+  function use(row: Account, method: LoginMethod) {
+    const { cli, account } = row;
+    const instruction = [method.instruction, account && method.args?.length ? another : ""].filter(Boolean).join(" ") || undefined;
+    if (method.args) return task(handOver(cli, method.args, instruction, account).then(() => recheck(cli, account)));
     openDialog(ui, `${labels[cli]} · API key`, (key) => {
-      if (method.stdin) return task(sendKey(cli, method.stdin, key).then(() => recheck(cli)));
-      saveKey(cli, method.key!, key);
-      task(recheck(cli));
+      if (method.stdin) return task(sendKey(cli, method.stdin, key, account).then(() => recheck(cli, account)));
+      saveKey(cli, method.key!, key, account);
+      task(recheck(cli, account));
     }, undefined, "", false, `${method.key} · ${method.note ?? "stored by " + cli} · shown as dots, never logged`);
     ui.dialog!.secret = true;
   }
 
-  function signIn(cli: CliName) {
-    const account = ui.accounts?.find((a) => a.cli === cli);
-    if (account?.state === "not installed") throw new Error(`${cli} is not installed on this computer`);
-    const methods = loginMethods[cli];
-    openDialog(ui, "Sign in · " + labels[cli], (label) => use(cli, methods.find((m) => m.label === label)!),
-      methods.map((m) => m.label), "", false, account ? `Now: ${account.state} · ${account.detail}` : undefined);
+  function nameAccount(cli: CliName) {
+    openDialog(ui, `New ${cli} account · name`, (value) => {
+      const name = value.trim().toLowerCase();
+      addAccount(cli, name);
+      task(accounts().then((list) => {
+        if (!list || ui.screen !== "accounts" || ui.dialog) return;
+        ui.selected = list.findIndex((a) => a.cli === cli && a.account === name);
+        signIn(list[ui.selected]!);
+      }));
+    }, undefined, "", false, "A short name such as work or second. Its sign-in is kept apart from the first one.");
   }
 
-  function signOut(cli: CliName) {
-    const account = ui.accounts?.find((a) => a.cli === cli);
-    if (account?.state === "not installed") throw new Error(`${cli} is not installed on this computer`);
-    const hasKey = !!account?.keys.length;
+  function signIn(row: Account) {
+    const { cli, account } = row;
+    if (row.state === "not installed") throw new Error(`${cli} is not installed on this computer`);
+    // A Console sign-in is kept outside the account's folder, so it would replace the first one.
+    const methods = loginMethods[cli].filter((m) => !account || (hasOwnSignIn(cli) ? !m.args?.includes("--console") : !!m.key));
+    const more = "Add another account…";
+    const canAdd = !account && (hasOwnSignIn(cli) || methods.some((m) => m.key && !m.stdin));
+    openDialog(ui, "Sign in · " + labels[cli] + (account ? " · " + account : ""), (label) => {
+      if (label === more) return nameAccount(cli);
+      use(row, methods.find((m) => m.label === label)!);
+    }, [...methods.map((m) => m.label), ...(canAdd ? [more] : [])], "", false, `Now: ${row.state} · ${meter(row)}`);
+  }
+
+  function removeAccount(row: Account) {
+    const cli = row.cli, account = row.account!;
+    confirm(ui, "Remove " + accountName(row), "Remove account",
+      "Signs this account out and deletes what NEXUS keeps for it. The first account is not touched.", () => task((async () => {
+        const args = logoutArgs[cli];
+        if (args && row.state === "signed in") await handOver(cli, args, undefined, account);
+        removeKeys(cli, account);
+        dropAccount(cli, account);
+        store.setLimits(seatKey(cli, account), []);
+        await accounts();
+        ui.selected = clamp(ui.selected, ui.accounts?.length ?? 0);
+        ui.notice = "Removed " + accountName(row);
+      })()));
+  }
+
+  function signOut(row: Account) {
+    if (row.account) return removeAccount(row);
+    const cli = row.cli;
+    if (row.state === "not installed") throw new Error(`${cli} is not installed on this computer`);
+    const hasKey = !!row.keys.length;
     const args = logoutArgs[cli];
     const native = cli === "kimi" ? "/logout" : cli === "qwen" ? "/auth" : undefined;
     const localOnly = "Remove only the NEXUS key";
@@ -220,18 +289,20 @@ export function everyday(ctx: Context) {
       // By default the cursor rests on the first agent that needs signing in.
       const at = list.findIndex((a) => cli ? a.cli === cli : out ? ["signed in", "configured"].includes(a.state) : a.state === "not signed in");
       ui.selected = Math.max(0, at);
-      if (cli) return out ? signOut(cli) : signIn(cli);
+      if (cli) return out ? signOut(list[ui.selected]!) : signIn(list[ui.selected]!);
       if (out) ui.notice = "Choose an agent and press X to sign it out";
     }));
   }
 
   // ---- reviewing and tidying runs ----
 
-  function check(kind: CheckKind, arg: string) {
+  async function check(kind: CheckKind, arg: string) {
     const current = ui.page;
     // A check in progress, or one that finished unseen, is shown rather than started again.
     if (!arg && (current?.busy && checking || current?.unread === kind)) { current.unread = undefined; open("page"); ui.page = current; return; }
-    const run = arg ? findRun(arg) : ui.engine.run && ui.engine.run.status !== "MERGED" ? ui.engine.run : undefined;
+    let run = arg ? findRun(arg) : ui.engine.run && ui.engine.run.status !== "MERGED" ? ui.engine.run : undefined;
+    // With nothing uncommitted, the change meant is the last run's, merged or not.
+    if (!arg && !run && !(await workingDiff(root))) run = ui.engine.run ?? store.latest(root);
     const ready = ui.agents.filter((a) => a.status === "Ready").map((a) => a.cli);
     const role = pickReviewer(ui.config, run, ready);
     const title = `/${kind === "security" ? "security-review" : kind} — ${run ? "run " + run.runId.slice(0, 8) : "uncommitted changes"}`;
@@ -276,7 +347,13 @@ export function everyday(ctx: Context) {
     const run: RunRecord | undefined = past ?? current;
     const page: Page = { title: run ? `/diff — run ${run.runId.slice(0, 8)} (${run.status})` : "/diff — uncommitted changes", lines: ["Reading…"], diff: true };
     show(page);
-    task((run ? previewDiff(run) : workingDiff(root)).then((text) => {
+    task((run ? previewDiff(run) : workingDiff(root)).then(async (text) => {
+      // Nothing uncommitted and no run named: show what the last run changed.
+      const last = !arg && !run && !text ? ui.engine.run ?? store.latest(root) : undefined;
+      if (last) {
+        page.title = `/diff — run ${last.runId.slice(0, 8)} (${last.status})`;
+        text = await previewDiff(last);
+      }
       page.lines = text ? text.split("\n").slice(0, 5000) : [run ? "This run has no changes yet." : "Nothing is uncommitted."];
     }));
   }
@@ -476,9 +553,9 @@ export function everyday(ctx: Context) {
       case "/login": auth(arg, false); break;
       case "/logout": auth(arg, true); break;
       case "/review":
-      case "/code-review": check("review", arg); break;
-      case "/security-review": check("security", arg); break;
-      case "/verify": check("verify", arg); break;
+      case "/code-review": task(check("review", arg)); break;
+      case "/security-review": task(check("security", arg)); break;
+      case "/verify": task(check("verify", arg)); break;
       case "/simplify": {
         const run = findRun(arg);
         if (run.status !== "MERGED") throw new Error("Merge the run first (/merge), then /simplify it");
@@ -520,10 +597,15 @@ export function everyday(ctx: Context) {
     if (ui.screen === "accounts") {
       const list = ui.accounts;
       if (press.name === "r") task(accounts());
+      if (press.name === "a") {
+        const next = structuredClone(ui.config);
+        next.switchAccounts = !next.switchAccounts;
+        keep(next, "Auto-switch " + (next.switchAccounts ? "on: a limit moves the work to your next account" : "off"));
+      }
       if (!list) return;
       if (delta) ui.selected = clamp(ui.selected + Math.sign(delta), list.length);
-      if (press.name === "return") signIn(list[ui.selected].cli);
-      if (press.name === "x") signOut(list[ui.selected].cli);
+      if (press.name === "return") signIn(list[ui.selected]!);
+      if (press.name === "x") signOut(list[ui.selected]!);
     } else if (ui.screen === "runs") {
       if (press.name === "h") { ui.archived = !ui.archived; ui.runs = pastRuns(store, root, ui.archived); ui.selected = 0; return; }
       const list = ui.runs ?? [];

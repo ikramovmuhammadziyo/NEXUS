@@ -8,7 +8,7 @@ import {
   approveTask, checkHealth, checkPlan, connectMemory, exportRun, inspectRepo, NexusEngine, openRepo, planGoal, pruneMissing, readLog,
   reconcile, reportOf, retryRun, reviewRun, runPlan, serialize, type PermissionPrompt,
 } from "@nexus/core";
-import { useKeyFile, discoverAgents } from "@nexus/adapters";
+import { useAccountDir, useKeyFile, discoverAgents } from "@nexus/adapters";
 import type { Config, Plan } from "@nexus/protocol";
 import { isTrusted, readConfig, redact, Store, trustFolder, usageCsv, writeConfig } from "@nexus/storage";
 import { interactiveEngine, serve } from "./session.ts";
@@ -125,6 +125,7 @@ async function main() {
   process.env.NEXUS_DATA = dataDir;
   process.env.NEXUS_CONFIG = configPath;
   useKeyFile(join(dataDir, "keys.json"));
+  useAccountDir(join(dataDir, "accounts"));
   const asJson = !!values.json;
   const log = (message: string) => (asJson ? console.error : console.log)(printable(message));
   try {

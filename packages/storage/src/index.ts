@@ -158,7 +158,7 @@ export class Store {
   assign(runId: string, taskId: string, role: RoleConfig) {
     this.sql("UPDATE tasks SET assigned_cli=?,assigned_model=? WHERE run_id=? AND task_id=?")
       .run(role.cli, role.model ?? null, runId, taskId);
-    this.event(runId, taskId, "agent", { cli: role.cli, model: role.model, effort: role.effort });
+    this.event(runId, taskId, "agent", { cli: role.cli, account: role.account, model: role.model, effort: role.effort });
   }
 
   /** The run's audit trail, oldest first. */
@@ -227,10 +227,31 @@ export class Store {
       .run(Date.now(), cli, model ?? null, runId, taskId);
   }
 
-  quota(cli: CliName, e: Extract<AgentEvent, { type: "quota" }>) {
+  /** `seat` is an agent, or one of its added accounts as "cli@name". */
+  quota(seat: string, e: Extract<AgentEvent, { type: "quota" }>) {
     if (!Number.isFinite(e.utilization) || !Number.isFinite(e.resetsAt)) return;
     this.sql("INSERT OR REPLACE INTO quota VALUES (?,?,?,?,?)")
-      .run(cli, e.window, e.utilization, e.resetsAt < 1e12 ? e.resetsAt * 1000 : e.resetsAt, Date.now());
+      .run(seat, e.window, e.utilization, e.resetsAt < 1e12 ? e.resetsAt * 1000 : e.resetsAt, Date.now());
+  }
+
+  /** The limit windows still running for one sign-in. */
+  limits(seat: string, now = Date.now()) {
+    return this.sql("SELECT window,utilization,resets_at AS resetsAt FROM quota WHERE cli=? AND resets_at>?")
+      .all(seat, now) as unknown as Array<{ window: string; utilization: number; resetsAt: number }>;
+  }
+
+  spentSeats(now = Date.now()) {
+    return this.sql("SELECT DISTINCT cli FROM quota WHERE resets_at>? AND utilization>=1").all(now).map((r) => String(r.cli));
+  }
+
+  /** Replaces what was remembered with what the CLI says now. */
+  setLimits(seat: string, limits: Array<{ window: string; utilization: number; resetsAt: number }>) {
+    this.sql("DELETE FROM quota WHERE cli=?").run(seat);
+    for (const limit of limits) this.quota(seat, { type: "quota", ...limit });
+  }
+
+  forgetLimit(seat: string, window: string) {
+    this.sql("DELETE FROM quota WHERE cli=? AND window=?").run(seat, window);
   }
 
   usageSince(sinceMs: number) {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { credentialNames, type CliName, type Config, type RoleConfig } from "@nexus/protocol";
 import { llamaRoot, LLAMA_ENDPOINT } from "./llama.ts";
 import { storedKeys } from "./keys.ts";
+import { accountEnv } from "./profiles.ts";
 import { codexMcp, mcpFor, opencodeMcp, type McpServer } from "./mcp.ts";
 
 const ENV_ALLOW = /^(PATH|PATHEXT|COMSPEC|HOME|USER|LOGNAME|SHELL|TERM|TEMP|TMP|TMPDIR|LANG|LC_.*|XDG_.*|SystemRoot|APPDATA|LOCALAPPDATA|USERPROFILE)$/i;
@@ -17,12 +18,16 @@ const ENV_PER_CLI: Record<CliName, RegExp> = {
 };
 
 /** The env an agent child sees: generic vars plus the ones that CLI needs. */
-export function childEnv(cli?: CliName, source = process.env): NodeJS.ProcessEnv {
-  return {
-    ...Object.fromEntries(Object.entries(source).filter(([k]) => ENV_ALLOW.test(k) || cli && ENV_PER_CLI[cli].test(k))),
-    // What the operator pasted at /login, for this agent only.
-    ...(cli ? storedKeys(cli) : {}),
-  };
+export function childEnv(cli?: CliName, source = process.env, account?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(source).filter(([k]) => ENV_ALLOW.test(k) || cli && ENV_PER_CLI[cli].test(k)));
+  if (!cli) return env;
+  if (account) {
+    // An added account is its own sign-in: a key from the shell or from main would override it.
+    for (const name of credentialNames[cli]) delete env[name];
+    Object.assign(env, accountEnv(cli, account));
+  }
+  // What the operator pasted at /login, for this agent and account only.
+  return { ...env, ...storedKeys(cli, account) };
 }
 
 /** Redact the actual child credentials even when an error repeats an unlabelled, opaque key. */
@@ -73,8 +78,10 @@ export function runMcp(cli: CliName, request: ProcessOptions & { role?: RoleConf
 }
 
 export function agentEnv(cli: CliName, request: ProcessOptions & { role?: RoleConfig }) {
-  const env = childEnv(cli);
-  if (request.role?.cli === cli && !request.local) {
+  const account = request.role?.cli === cli ? request.role.account : undefined;
+  const env = childEnv(cli, undefined, account);
+  // A role's env references belong to the main sign-in.
+  if (request.role?.cli === cli && !request.local && !account) {
     for (const [name, ref] of Object.entries(request.role.env ?? {})) {
       if (!credentialNames[cli].includes(name) || !ref.startsWith("env:"))
         throw new Error(`Invalid credential reference for ${cli}`);

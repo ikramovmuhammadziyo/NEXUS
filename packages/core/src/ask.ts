@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { adapters, lendSkills, localProvider, runAcpAgent, runAgent, sharedSkills, type AgentAdapter } from "@nexus/adapters";
+import { adapters, lendSkills, seatKey, localProvider, runAcpAgent, runAgent, sharedSkills, type AgentAdapter } from "@nexus/adapters";
 import type { AgentEvent, CliName, Config, RoleConfig, RunRecord } from "@nexus/protocol";
 import { redact, type Store } from "@nexus/storage";
 import { bootstrapFiles } from "./bootstrap.ts";
 import { runCommand } from "./command.ts";
 import { applyInCheckout, ensureWorktreeDirectory, exclude, git, gitNoHooks, inspectRepo, workingPatch } from "./git.ts";
-import { standInRole, who } from "./handover.ts";
+import { liveProbe, nextStandIn, noProbe, noteLimit, readyAgents, spentAgents, standInRole, who, type AccountProbe, type ReadyAgents } from "./handover.ts";
 import { sharedMemory } from "./memory.ts";
 
 interface SideJob {
@@ -19,8 +19,18 @@ interface SideJob {
 }
 
 /** One agent in a throwaway checkout beside the swarm: no worker slot, nothing merged. */
-async function sideRun(job: SideJob, repo: string, config: Config, store: Store, signal?: AbortSignal, adapter?: AgentAdapter) {
-  const role = { ...job.role, readOnly: !job.write, autoApprove: false, ...(job.write ? { allowedTools: undefined } : {}) };
+async function sideRun(job: SideJob, repo: string, config: Config, store: Store, signal?: AbortSignal, adapter?: AgentAdapter,
+  ready: ReadyAgents = adapter ? async () => [] : readyAgents, probe: AccountProbe = adapter ? noProbe : liveProbe) {
+  const dress = (from: RoleConfig) => ({ ...from, readOnly: !job.write, autoApprove: false, ...(job.write ? { allowedTools: undefined } : {}) });
+  let role = dress(job.role);
+  // As for workers and the planner: an agent out of limit is replaced, and the answer says so.
+  const spent = spentAgents(store);
+  const limited: string[] = [];
+  const handOver = async () => {
+    const next = await nextStandIn(config, job.role, store, spent, ready, role, probe);
+    if (next) { limited.push(seatKey(role.cli, role.account).replace("@", " · ")); role = dress(next); }
+    return !!next;
+  };
   if (config.enabledAgents && !config.enabledAgents.includes(role.cli)) throw new Error(`${role.cli} is disabled`);
   const { root } = await inspectRepo(repo);
   const id = "side-" + randomUUID().slice(0, 8);
@@ -36,18 +46,27 @@ async function sideRun(job: SideJob, repo: string, config: Config, store: Store,
       await bootstrapFiles(root, cwd, config);
       if (config.bootstrapCommand) await runCommand(config.bootstrapCommand, cwd, config.taskTimeoutMs, signal ?? new AbortController().signal);
     }
-    const local = localProvider(role, config.llamaEndpoint);
-    const request = {
-      cwd, role, local, signal, timeoutMs: config.taskTimeoutMs, dataDir: store.directory, autoCompact: config.autoCompact, auto: job.write,
-      prompt: [lendSkills(cwd, role.cli, sharedSkills(config, root), !!local), sharedMemory(store, root), job.prompt].filter(Boolean).join("\n\n"),
-      onEvent: (event: AgentEvent) => {
-        if (event.type === "usage") store.addUsage(role.cli, role.model, id, "side", event);
-        if (event.type === "quota") store.quota(role.cli, event);
-      },
-    };
-    const result = role.transport === "acp" ? await runAcpAgent(request) : await runAgent(adapter ?? adapters[role.cli], request);
-    if (!result.ok) throw new Error(`${role.cli}: ${result.error}`);
-    return { text: result.text.trim(), by: who(role) };
+    if (spent.has(seatKey(role.cli, role.account))) await handOver();
+    for (;;) {
+      signal?.throwIfAborted();
+      const local = localProvider(role, config.llamaEndpoint);
+      const request = {
+        cwd, role, local, signal, timeoutMs: config.taskTimeoutMs, dataDir: store.directory, autoCompact: config.autoCompact, auto: job.write,
+        prompt: [lendSkills(cwd, role.cli, sharedSkills(config, root), !!local), sharedMemory(store, root), job.prompt].filter(Boolean).join("\n\n"),
+        onEvent: (event: AgentEvent) => {
+          if (event.type === "usage") store.addUsage(role.cli, role.model, id, "side", event);
+          if (event.type === "quota") store.quota(seatKey(role.cli, role.account), event);
+        },
+      };
+      const result = role.transport === "acp" ? await runAcpAgent(request) : await runAgent(adapter ?? adapters[role.cli], request);
+      if (result.rateLimited) {
+        store.addRateLimit(role.cli, role.model, job.run?.runId ?? id, "side");
+        await noteLimit(store, role, result.error, spent, probe);
+        if (await handOver()) continue;
+      }
+      if (!result.ok) throw new Error(`${role.cli}: ${result.error}`);
+      return { text: result.text.trim(), by: who(role) + (limited.length ? ` — ${limited.join(", ")} hit its limit` : "") };
+    }
   } finally {
     await gitNoHooks(root, "worktree", "remove", "--force", cwd);
   }
@@ -75,7 +94,7 @@ const asks: Record<CheckKind, string> = {
  * one. The result goes to the shared memory, so whoever wrote the code learns of it.
  */
 export async function checkChange(kind: CheckKind, role: RoleConfig, repo: string, config: Config, store: Store,
-  run: RunRecord | undefined, signal?: AbortSignal, adapter?: AgentAdapter) {
+  run: RunRecord | undefined, signal?: AbortSignal, adapter?: AgentAdapter, ready?: ReadyAgents) {
   const { root } = await inspectRepo(repo);
   if (run && run.root !== root) throw new Error("Run unavailable for this workspace");
   const working = run ? undefined : await workingPatch(root);
@@ -85,8 +104,8 @@ export async function checkChange(kind: CheckKind, role: RoleConfig, repo: strin
   const about = run ? `the change made for: ${run.goal}` : "the uncommitted change in this repository";
   const result = await sideRun({ role, run, working, write: kind === "verify", prompt: [asks[kind], `It is ${about}.`,
     diff ? "DIFF:\n" + redact(diff.slice(0, limit)) + (diff.length > limit ? "\n… diff cut here. Read the files for the rest." : "") : ""]
-    .filter(Boolean).join("\n\n") }, root, config, store, signal, adapter);
-  store.addMemory(run?.runId ?? "manual", "*", role.cli,
+    .filter(Boolean).join("\n\n") }, root, config, store, signal, adapter, ready);
+  store.addMemory(run?.runId ?? "manual", "*", result.by.split(" ")[0],
     `${kind === "verify" ? "Verified" : kind === "security" ? "Security-reviewed" : "Reviewed"} ${run ? "run " + run.runId : "uncommitted changes"}: ${result.text.slice(0, 600)}`, root);
   return result;
 }

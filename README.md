@@ -1,145 +1,158 @@
+<div align="center">
+
 # NEXUS CLI
 
-Bitta maqsadni vazifalarga bo'lib, ularni `claude`, `codex`, `agy`, `opencode`, `qwen`, `kimi` agentlariga parallel bajartiradigan lokal terminal dasturi. Har bir vazifa alohida git worktree'da ishlaydi; natija tekshirilgandan keyingina asosiy branch'ga qo'shiladi.
+**One goal. Many AI agents. Working in parallel.**
 
-![Reja](docs/screenshots/plan.png)
+[![Discord](https://img.shields.io/badge/discord-community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/NNCSsbnHX)
+[![Telegram](https://img.shields.io/badge/telegram-community-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/NexusCLI)
+[![npm](https://img.shields.io/badge/npm-coming_soon-CB3837?style=for-the-badge&logo=npm&logoColor=white)](#installation)
+[![Donate](https://img.shields.io/badge/donate-coming_soon-FF813F?style=for-the-badge&logo=buymeacoffee&logoColor=white)](#support)
 
-## O'rnatish
+</div>
 
-Node.js 22.19+ va Git kerak, hamda kamida bitta agent CLI.
+A local terminal application that splits a single goal into tasks and runs them in parallel across `claude`, `codex`, `agy`, `opencode`, `qwen`, and `kimi` agents. Every task runs in its own git worktree; results are merged into the main branch only after they have been reviewed.
+
+![Plan](docs/screenshots/plan.png)
+
+## Installation
+
+Requires Node.js 22.19+ and Git, plus at least one agent CLI.
 
 ```bash
+git clone https://github.com/ikramovmuhammadziyo/NEXUS.git
+cd NEXUS
 npm install
-npm link          # `nexus` buyrug'i shu papkadan ishlaydi
-# yoki alohida paket sifatida:
+npm link          # makes the `nexus` command work from this folder
+# or as a standalone package:
 npm run pack && npm install -g ./nexus-cli-nexus-1.0.0.tgz
 ```
 
-## Ishlatish
+## Usage
 
-Commit'i bor va toza git repo ichida:
+Inside a clean git repo that has at least one commit:
 
 ```bash
-nexus                      # terminal oynasi (birinchi safar agentlarni qidiradi)
-nexus goal "..."           # oynasiz bajarish (--yes, --no-merge, --json)
-nexus doctor               # Git, agentlar va lokal serverni tekshirish
+nexus                      # terminal window (first run discovers agents)
+nexus goal "..."           # run without the UI (--yes, --no-merge, --json)
+nexus doctor               # check Git, agents, and the local server
 nexus status | logs <id> | usage | merge | retry
-nexus attach               # fonda ishlayotgan swarm'ga qayta ulanish
+nexus attach               # reattach to a swarm running in the background
 ```
 
-Oynada `/` buyruqlar ro'yxatini ochadi, `/help` hammasini ko'rsatadi ([Buyruqlar](#buyruqlar)).
+In the UI, `/` opens the command list and `/help` shows everything ([Commands](#commands)).
 
 | | |
 |---|---|
-| ![Shell](docs/screenshots/shell.png) | ![Workerlar](docs/screenshots/status.png) |
-| ![Ruxsat](docs/screenshots/permission.png) | ![Merge](docs/screenshots/merge.png) |
+| ![Shell](docs/screenshots/shell.png) | ![Workers](docs/screenshots/status.png) |
+| ![Permission](docs/screenshots/permission.png) | ![Merge](docs/screenshots/merge.png) |
 
-(Rasmlar haqiqiy dasturdan, lekin agentlar o'rnida sinov dasturlari bilan olingan.)
+(Screenshots are from the real application, but the agents were replaced with test programs.)
 
-## Papkaga ishonch
+## Folder trust
 
-`nexus` yangi loyihada birinchi marta ishga tushganda **"Do you trust this folder?"** deb so'raydi, `claude` va `codex`dagi kabi. "Yes" degunizcha u papkada agent, worktree yoki git hook ishga tushmaydi. Javob har bir loyiha uchun bir marta, `~/.local/share/nexus/trusted.json`ga yoziladi (o'sha qatorni o'chirsangiz, qayta so'raydi).
+The first time `nexus` runs in a new project, it asks **"Do you trust this folder?"**, just like `claude` and `codex`. Until you say "Yes", it will not start agents, create worktrees, or install git hooks in that folder. The answer is stored once per project in `~/.local/share/nexus/trusted.json` (delete that line to be asked again).
 
-Skript yoki CI'da terminal bo'lmaydi: avval loyiha ichida `nexus trust` deb ishga tushiring. `memory`, `status`, `logs`, `usage` va `doctor` so'ramaydi.
+In scripts or CI there is no terminal: run `nexus trust` inside the project first. `memory`, `status`, `logs`, `usage`, and `doctor` do not ask.
 
-## Umumiy memory
+## Shared memory
 
-Har bir repo uchun bitta xotira: kim nima qilgani, qaysi fayllar o'zgargani.
+One memory per repo: who did what, and which files changed.
 
-- NEXUS ishga tushirgan agentlarga u har bir prompt ichida avtomatik beriladi.
-- O'zingiz qo'lda ochgan agentlar ham ko'rishi uchun repoda bir marta:
+- NEXUS automatically injects it into every prompt for agents it starts.
+- So agents you open manually also see it, run this once in the repo:
 
 ```bash
-nexus memory connect       # AGENTS.md va CLAUDE.md ga yo'riqnoma yozadi (commit qiling)
-nexus memory               # o'qish
-nexus memory add --as codex "nima qilindi, nima qoldi"
+nexus memory connect       # writes instructions into AGENTS.md and CLAUDE.md (commit them)
+nexus memory               # read
+nexus memory add --as codex "what changed, what is left"
 ```
 
-## Model va rollar
+## Models and roles
 
-**`/model`** — har bir rol qaysi agent, qaysi model va qancha **effort** (o'ylash darajasi) bilan ishlashini tanlash. `↑/↓` rol, `←/→` Agent, Model yoki Effort, `Enter` ro'yxatni ochadi (yozib qidirsa bo'ladi), `S` shu model va effort'ni o'sha agentning hamma roliga qo'yadi. Model tanlagach, unda effort sozlamasi bo'lsa, darrov effort so'raladi. Tanlov darrov saqlanadi.
+**`/model`** — choose which agent, model, and **effort** (thinking level) each role uses. `↑/↓` selects a role, `←/→` selects Agent, Model, or Effort, `Enter` opens the list (type to search), and `S` applies that model and effort to every role of that agent. After choosing a model, if it has effort settings you are asked for effort immediately. The choice is saved right away.
 
 ![/model](docs/screenshots/models.png)
 
-Ro'yxatlar o'rnatilgan CLI'larning o'zidan olinadi, shuning uchun aniq versiyalar chiqadi (`claude-opus-5-6`, `claude-opus-5-5`, ...):
+Lists come from the installed CLIs themselves, so exact versions appear (`claude-opus-5-6`, `claude-opus-5-5`, ...):
 
-| CLI | Modellar | Effort |
+| CLI | Models | Effort |
 |---|---|---|
-| `claude` | Claude Code o'zi xabar qilgan ro'yxat (so'rov yuborilmaydi) | har model uchun o'zining darajalari; yo'q modelda `—` |
-| `codex` | `codex debug models` | har model uchun o'zining darajalari |
-| `opencode` | ishlab turgan xizmatining API'si | modelning "variant"lari; variant yo'q modelda `—`. Avval model tanlanadi |
-| `agy` | `agy models` (login kerak) | `agy --effort` darajalari |
-| `qwen`, `kimi` | sozlama fayllaridan | yo'q |
+| `claude` | List reported by Claude Code itself (no request is sent) | Its own levels per model; `—` for models without effort |
+| `codex` | `codex debug models` | Its own levels per model |
+| `opencode` | API of the running service | The model's "variants"; `—` for models without variants. Model is chosen first |
+| `agy` | `agy models` (login required) | `agy --effort` levels |
+| `qwen`, `kimi` | From config files | None |
 
-Ro'yxatda yo'q model ID'sini qo'lda yozsa ham bo'ladi. `config.json`da: `{ "cli": "claude", "model": "claude-opus-5-5", "effort": "high" }`.
+You can also type a model ID that is not in the list. In `config.json`: `{ "cli": "claude", "model": "claude-opus-5-5", "effort": "high" }`.
 
-**Yangi rol:** `/model` yoki `/settings`da eng pastdagi **`[+] Add Custom Role`** qatoriga tushib `Enter` bosing (yoki `A`). Savollar ketma-ket beriladi: nomi → agent → model (va effort) → o'zgartira oladigan papkalar (bo'sh bo'lsa hammasi) → vazifasi. Oxirgi javob planner'ga shu rol nima uchunligini aytadi. `/settings`da `Ctrl+S` bilan saqlanadi, `/model`da o'zi saqlanadi. O'zingiz qo'shgan rol `X` bilan o'chiriladi.
+**New role:** In `/model` or `/settings`, go down to the bottom **`[+] Add Custom Role`** row and press `Enter` (or `A`). Questions are asked in sequence: name → agent → model (and effort) → folders it may change (empty means all) → what it is responsible for. The last answer tells the planner what the role is for. In `/settings` press `Ctrl+S` to save; in `/model` it saves automatically. A role you added can be removed with `X`.
 
-## Kirish: /login va /logout
+## Login: /login and /logout
 
-`/login` bitta ekranda har bir agentning holatini ko'rsatadi: kirilgan, sozlangan, kirilmagan yoki o'rnatilmagan. Har bir CLI'ni alohida ochish shart emas. Birinchi ishga tushishda `L` shu ekranni ochadi.
+`/login` shows the status of every agent on one screen: logged in, configured, not logged in, or not installed. There is no need to open each CLI separately. On first launch, `L` opens this screen.
 
-Agent ustida `Enter`: CLI'ning o'z login'i (NEXUS ekrani to'xtab turadi, tugagach qaytasiz) yoki API key. `/login claude` to'g'ridan-to'g'ri o'sha agentni ochadi.
+Press `Enter` on an agent: either the CLI's own login opens (the NEXUS screen pauses until you return) or you can enter an API key. `/login claude` opens that agent directly.
 
-| Agent | Akkaunt | API key |
+| Agent | Account | API key |
 |---|---|---|
-| `claude` | obuna yoki Console | NEXUS saqlaydi |
-| `codex` | ChatGPT | `codex` o'zi saqlaydi |
-| `opencode` | `opencode auth login` | o'sha buyruqda |
-| `qwen` | qwen ichida `/auth` | NEXUS saqlaydi (DashScope, OpenRouter, OpenAI) |
-| `agy` | Google | NEXUS saqlaydi |
-| `kimi` | `kimi login` | kimi ichida `/provider` |
+| `claude` | Subscription or Console | Stored by NEXUS |
+| `codex` | ChatGPT | Stored by `codex` itself |
+| `opencode` | `opencode auth login` | In the same command |
+| `qwen` | `/auth` inside qwen | Stored by NEXUS (DashScope, OpenRouter, OpenAI) |
+| `agy` | Google | Stored by NEXUS |
+| `kimi` | `kimi login` | `/provider` inside kimi |
 
-Key ekranda nuqtalar bilan ko'rinadi va config, log yoki buyruq qatoriga tushmaydi. NEXUS saqlaydiganlari `~/.local/share/nexus/keys.json`da (faqat sizga o'qiladi) va faqat o'sha agentga beriladi. `/logout` avval so'raydi: CLI'dan chiqish butun kompyuterda ta'sir qiladi, nafaqat NEXUS'da.
+Keys are shown as dots and never appear in config, logs, or the command line. Keys stored by NEXUS live in `~/.local/share/nexus/keys.json` (readable only by you) and are given only to that agent. `/logout` asks first: logging out of a CLI affects the whole machine, not just NEXUS.
 
-## Buyruqlar
+## Commands
 
-| Buyruq | Nima qiladi |
+| Command | What it does |
 |---|---|
-| `/review`, `/security-review` | O'zgarishni yozmagan boshqa agent tekshiradi (faqat o'qiydi). Commit qilinmagan o'zgarish bo'lmasa, oxirgi run olinadi. Agentning limiti tugagan bo'lsa, boshqasi o'rnini oladi. Natija umumiy memory'ga ham yoziladi. |
-| `/verify` | Tasdiqlaganingizdan keyin agent vaqtinchalik nusxada build va test qiladi; uning o'zgarishlari tashlab yuboriladi. |
-| `/simplify`, `/init` | Bitta vazifali reja tuzadi: kodni soddalashtirish yoki `AGENTS.md` va `CLAUDE.md` yozish. Avval siz tasdiqlaysiz. |
-| `/diff [run\|working]` | Run yoki commit qilinmagan o'zgarishlar. |
-| `/resume` | Oldingi run'lar: ochib qayta urinish, tekshirish yoki merge qilish. |
-| `/rename`, `/archive`, `/delete` | Run'ga nom berish, yashirish, o'chirish (worktree va merge qilinmagan branch'lari bilan, so'rab). |
-| `/rewind` | NEXUS qilgan oxirgi merge'ni yangi commit bilan qaytaradi; tarix saqlanadi. |
-| `/stop [task]` | Bitta yoki hamma agentni to'xtatadi. |
-| `/clear`, `/new` | Toza boshlash; umumiy memory qoladi. |
-| `/copy` | Ekrandagi javob, diff yoki rejani clipboard'ga. |
-| `/permissions`, `/hooks`, `/doctor` | So'ramasdan ruxsat berilganlar, ishlaydigan hook'lar, tekshiruv. |
-| `/theme`, `/statusline`, `/keymap` | Ranglar, pastki qator, o'zingizning `Ctrl+harf` tugmalaringiz. |
+| `/review`, `/security-review` | A different agent that did not write the change reviews it (read-only). If there are no uncommitted changes, the latest run is used. If the agent hits its limit, another takes over. The result is also written to shared memory. |
+| `/verify` | After you approve, an agent builds and runs tests in a temporary copy; its changes are discarded. |
+| `/simplify`, `/init` | Plans a single-task job: simplify code or write `AGENTS.md` and `CLAUDE.md`. You approve first. |
+| `/diff [run\|working]` | Shows a run's diff or uncommitted working changes. |
+| `/resume` | Previous runs: open and retry, review, or merge them. |
+| `/rename`, `/archive`, `/delete` | Name a run, hide it, or delete it (with its worktree and unmerged branches, after asking). |
+| `/rewind` | Reverts the last merge NEXUS made with a new commit; history is preserved. |
+| `/stop [task]` | Stops one agent or all agents. |
+| `/clear`, `/new` | Start fresh; shared memory is kept. |
+| `/copy` | Copies the on-screen reply, diff, or plan to the clipboard. |
+| `/permissions`, `/hooks`, `/doctor` | Permissions granted without asking, active hooks, and diagnostics. |
+| `/theme`, `/statusline`, `/keymap` | Colors, the bottom bar, and your own `Ctrl+<letter>` keys. |
 
-`claude` va `codex`ning o'z xizmatiga bog'liq buyruqlari (`/fast`, `/voice`, `/ide`, `/schedule` va h.k.) qo'shilmadi.
+Service-specific commands of `claude` and `codex` (`/fast`, `/voice`, `/ide`, `/schedule`, etc.) were not included.
 
-## Rejimlar (Shift+Tab)
+## Modes (Shift+Tab)
 
-| Rejim | Nima bo'ladi |
+| Mode | What happens |
 |---|---|
-| `plan mode` (boshlang'ich) | Faqat planner ishlaydi. Reja chiqqach: **1** ishga tushirish (accept edits), **2** auto rejimda ishga tushirish, **3** rejani o'zgartirish: pastga nima o'zgarishi kerakligini yozib `Enter` bosasiz, planner qaytadan tuzadi. |
-| `accept edits on` | Reja so'ramasdan ishga tushadi (tekshiruv ogohlantirish topsa, to'xtaydi). Buyruqlar uchun ruxsat baribir so'raladi. |
-| `auto mode` | Reja so'ramasdan ishga tushadi, agentlar o'z amallarini o'zi tasdiqlaydi. |
+| `plan mode` (default) | Only the planner runs. Once a plan is ready: **1** run it (accept edits), **2** run it in auto mode, **3** change the plan: type what should change below and press `Enter`; the planner rebuilds it. |
+| `accept edits on` | The plan runs without asking (stops if verification finds warnings). Permissions are still requested for commands. |
+| `auto mode` | The plan runs without asking, and agents approve their own actions. |
 
-`main`ga qo'shish (merge) har doim qo'lda. Rejada `←/→` vazifa tanlaydi, `E` tahrirlaydi, `M` agentni almashtiradi.
+Merging into `main` is always manual. In the plan, `←/→` selects a task, `E` edits it, and `M` swaps the agent.
 
-![Reja va tanlov](docs/screenshots/plan.png)
+![Plan and selection](docs/screenshots/plan.png)
 
-## Yon savol, hisobot, kontekst
+## Side questions, reports, context
 
-- **`/btw savol`** — ish ketayotganda planner agentiga yon savol. U faqat o'qiydi, ishni to'xtatmaydi va umumiy memory'ga hech narsa yozmaydi.
-- **`/export`** (yoki `nexus export [run-id]`) — qaysi agent nima qilgani: model, effort, vaqt, fayllar, qatorlar, tokenlar, limit almashinuvlari va memory. HTML va Markdown, ikkalasi `~/.local/share/nexus/exports/` da.
-- **`/autocompact 200k`** (`off`, `auto`) — kontekst shu hajmga yetganda agent uni qisqartiradi. `claude` va `codex` bunga bo'ysunadi, `opencode` faqat `off`ga; `qwen`, `agy`, `kimi` o'z sozlamasida qoladi.
+- **`/btw question`** — a side question to the planner agent while work is in progress. It only reads, does not stop the work, and writes nothing to shared memory.
+- **`/export`** (or `nexus export [run-id]`) — who did what: model, effort, time, files, lines, tokens, limit handovers, and memory. HTML and Markdown, both saved in `~/.local/share/nexus/exports/`.
+- **`/autocompact 200k`** (`off`, `auto`) — when context reaches this size, the agent compacts it. `claude` and `codex` honor it, `opencode` only `off`; `qwen`, `agy`, and `kimi` keep their own settings.
 
-## Umumiy MCP, skill va plugin'lar
+## Shared MCP, skills, and plugins
 
-NEXUS agentlarning o'z sozlamalariga tegmaydi: ulashilgan narsa faqat o'sha ishga tushirish davomida beriladi.
+NEXUS does not touch agents' own settings: shared items are provided only for that run.
 
-- **`/mcp`** — hamma agentlardagi MCP serverlar. `Space` bosilgan server boshqa agentlarga ham beriladi, `A` yangi server qo'shadi, `X` o'zingiz qo'shganini o'chiradi. Kalitlarni faqat `env:O'ZGARUVCHI` ko'rinishida yozing. `agy` va `kimi` (ACP'siz) serverni qabul qila olmaydi; faqat o'qiydigan rollarga berilmaydi.
-- **`/skills`** — hamma agentlarning skill'lari, kimda borligi bilan. `Tab` filtr, yozib qidiriladi, `Space` ulashadi. Ulashilgan skill unda yo'q agent uchun worktree'dagi `.nexus-skills/` papkasiga nusxalanadi (commit'ga tushmaydi) va prompt'da aytiladi.
-- **`/plugins`** — `claude`, `codex`, `qwen` va `opencode`ga o'rnatilgan plugin'lar. `Space` bosilsa, unda yo'q agentlar plugin'ning **skill, buyruq, subagent va MCP serverlarini** ishlata oladi. Hook'lar, ChatGPT app'lari va `opencode`ning JavaScript plugin'lari faqat o'z agentida ishlaydi: boshqaga berib bo'lmaydi (ro'yxatda `·` bilan ko'rinadi). `agy` va `kimi` plugin'lari o'qilmaydi.
+- **`/mcp`** — MCP servers across all agents. Pressing `Space` on a server shares it with the other agents, `A` adds a server, and `X` removes ones you added. Write keys only as `env:VARIABLE_NAME`. `agy` and `kimi` (without ACP) cannot accept servers; they are not given to read-only roles.
+- **`/skills`** — skills across all agents, showing who has each one. `Tab` filters, type to search, `Space` shares. A shared skill is copied into the worktree's `.nexus-skills/` folder for agents that do not have it (not committed) and mentioned in the prompt.
+- **`/plugins`** — plugins installed in `claude`, `codex`, `qwen`, and `opencode`. Pressing `Space` lets agents without the plugin use its **skills, commands, subagents, and MCP servers**. Hooks, ChatGPT apps, and `opencode`'s JavaScript plugins only work in their own agent: they cannot be shared (shown with `·` in the list). `agy` and `kimi` plugins are not read.
 
-## Sozlash
+## Configuration
 
-`~/.config/nexus/config.json` yoki oynada `/settings`:
+`~/.config/nexus/config.json` or `/settings` in the UI:
 
 ```json
 {
@@ -155,37 +168,42 @@ NEXUS agentlarning o'z sozlamalariga tegmaydi: ulashilgan narsa faqat o'sha ishg
 }
 ```
 
-`transport: "acp"` bo'lsa, agent ruxsat so'raganda oynada `y / n / s / a` chiqadi (yarim soniya yozmay turganingizdan keyin qabul qilinadi). Merge uchun Enter ham shunday. Ma'lumotlar `~/.local/share/nexus/` da.
+With `transport: "acp"`, when an agent asks for permission, `y / n / s / a` appears in the UI (accepted after half a second of not typing). The same applies to `Enter` for merging. Data lives in `~/.local/share/nexus/`.
 
-### Limit tugaganda boshqa agent o'rnini oladi
+### When one agent hits its limit, another takes over
 
-Masalan `backend` uchun `codex` tanlangan bo'lsa-yu limiti tugasa, yoqilgan va login qilingan agentlar ichidan limiti eng ko'p qolgani o'sha vazifani chala joyidan davom ettiradi. Ekranda `⇄ api: codex hit its limit — claude (model) took over` chiqadi, bu umumiy memory va `/export` hisobotiga ham yoziladi. Planner'ning limiti tugasa ham shunday. O'chirish: `"handover": false`.
+For example, if `codex` is selected for `backend` but hits its limit, whichever enabled and logged-in agent has the most limit left continues that task from where it stopped. The screen shows `⇄ api: codex hit its limit — claude (model) took over`, and this is also written to shared memory and `/export`. To disable: `"handover": false`.
 
-Hech biri qolmasa, lokal modelga o'tish mumkin:
+If none are left, you can fall back to a local model:
 
 ```bash
-llama-server -m model.gguf --port 8080 -c 24576     # kontekst kamida ~16k bo'lsin
+llama-server -m model.gguf --port 8080 -c 24576     # context should be at least ~16k
 ```
 
 ```json
 { "fallback": { "cli": "opencode", "autoApprove": true } }
 ```
 
-Lokal model ishlayotgan `opencode` global skill va MCP serverlaringizni yuklamaydi: ular bilan bitta kichik vazifa 97 ming tokenlik so'rovga aylanardi.
+A local model running through `opencode` does not load your global skills and MCP servers: with them, a single small task would turn into a 97k-token request.
 
-### Worktree'ga kerakli fayllar
+### Files needed in the worktree
 
-Worktree'da git e'tiborsiz qoldirgan fayllar bo'lmaydi. Ularni nusxalash yoki ulash mumkin (faqat `.gitignore` qilingan fayllar, commit'ga tushmaydi):
+The worktree does not contain files ignored by git. You can copy or link them (ignored files only; they are not committed):
 
 ```json
 { "bootstrapCopy": [".env*"], "bootstrapLink": ["node_modules"] }
 ```
 
-### Ruxsatdan tashqari o'zgarish
+### Changes outside allowed paths
 
-Agent o'z yo'llaridan tashqariga yozsa, vazifa karantinda qoladi. `/merge` ekranida `A` yoki `nexus approve <vazifa>` bilan tasdiqlaysiz; `main`ga faqat keyingi merge yozadi.
+If an agent writes outside its allowed paths, the task stays quarantined. Approve it with `A` on the `/merge` screen or with `nexus approve <task>`; only the next merge writes to `main`.
 
-## Hali tekshirilmagan
+## Not verified yet
 
-`agy`ning haqiqiy ishi (Google login yoki `GEMINI_API_KEY` kerak), `qwen` va `kimi` bulut serverlari bilan, terminallarda miltillashni ko'z bilan tekshirish va Windows. Batafsil: [docs/spec-conformance.md](docs/spec-conformance.md) va [docs/implementation-plan.md](docs/implementation-plan.md).
-# NEXUS
+Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kimi` against their cloud services, flicker-free rendering in terminals (checked by eye), and Windows. Details: [docs/spec-conformance.md](docs/spec-conformance.md) and [docs/implementation-plan.md](docs/implementation-plan.md).
+
+## Support
+
+- Join the [Discord](https://discord.gg/NNCSsbnHX) or [Telegram](https://t.me/NexusCLI) community to ask questions, share feedback, and follow updates.
+- npm publishing and donation options are coming soon. Once `npm` and Buy Me a Coffee are set up, the badges at the top will link directly to them.
+- In the meantime, starring the repo and sharing it with other developers is a great way to support the project.

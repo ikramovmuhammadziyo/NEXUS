@@ -18,6 +18,8 @@ export * from "./plugins.ts";
 export * from "./accounts.ts";
 export * from "./hooks.ts";
 export * from "./keys.ts";
+export * from "./profiles.ts";
+export * from "./limits.ts";
 
 export interface RunRequest extends ProcessOptions {
   cwd: string;
@@ -38,7 +40,7 @@ export interface AgentAdapter {
 
 export interface RunResult { ok: boolean; text: string; error?: string; rateLimited: boolean; cancelled?: boolean }
 
-const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit/i;
+const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit|hit your [\w ]{0,20}limit|(session|weekly|spend) limit/i;
 const failure = (message: string): AgentEvent => ({ type: "error", message, rateLimited: RATE_LIMIT.test(message) });
 
 export const claude: AgentAdapter = {
@@ -49,7 +51,9 @@ export const claude: AgentAdapter = {
     // disables OAuth, so it is only usable with an API key.
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "user",
       "--strict-mcp-config", "--no-session-persistence"];
-    if (process.env.ANTHROPIC_API_KEY || role.env?.ANTHROPIC_API_KEY || storedKeys("claude").ANTHROPIC_API_KEY) args.push("--bare");
+    const key = role.account ? storedKeys("claude", role.account).ANTHROPIC_API_KEY
+      : process.env.ANTHROPIC_API_KEY || role.env?.ANTHROPIC_API_KEY || storedKeys("claude").ANTHROPIC_API_KEY;
+    if (key) args.push("--bare");
     if (role.model) args.push("--model", role.model);
     if (role.effort) args.push("--effort", role.effort);
     if (jsonSchema) args.push("--json-schema", JSON.stringify(jsonSchema), "--tools", "Read,Glob,Grep");

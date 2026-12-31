@@ -1,5 +1,5 @@
 import { labels } from "@nexus/adapters";
-import { isQuarantined } from "@nexus/core";
+import { isQuarantined, who } from "@nexus/core";
 import { bg, box, clean, CURSOR, fg, fit, frame, overlay, pad, plain, rule, setTheme, sides, spaces, strong, viewport, visibleWidth, wrap, wrapWords, type Frame } from "./cells.ts";
 import { agents, help, home, onboarding } from "./home.ts";
 import { usage, memory } from "./ledger.ts";
@@ -59,7 +59,7 @@ function hints(ui: Workspace, w: number) {
     case "skills": return "↑↓ Skill · Space Share · Tab Filter · type to search · Esc Back";
     case "plugins": return "↑↓ Plugin · Space Share · Tab Filter · type to search · Esc Back";
     case "btw": return "↑↓ Scroll · Esc Close";
-    case "accounts": return "↑↓ Agent · Space Toggle · R Refresh · Esc Back";
+    case "accounts": return "↑↓ Account · Space Toggle · A Auto-switch · R Refresh · Esc Back";
     case "runs": return "↑↓ Run · Enter Open · R Rename · A Archive · D Delete · H Archived · Esc Back";
     case "page": return ui.page?.hint ?? "↑↓ Scroll · /copy Copy · Esc Back";
     case "status": return ui.engine.busy || !ui.engine.run ? "↑↓ Worker · L Logs · K Stop worker · Space Fold · S Routing · Esc Back" :
@@ -77,7 +77,7 @@ function hints(ui: Workspace, w: number) {
         run && !ui.engine.busy && retry ? action("R", "Retry failed") : "",
         run?.config.testCommand && !retry && run.status !== "MERGED" ? action("T", "Tests") : "", action("Esc", "Back"));
     }
-    case "help": return "[Esc] Return to shell";
+    case "help": return "[↑/↓] Scroll   [Esc] Return to shell";
   }
 }
 
@@ -212,7 +212,7 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   // Who took over from whom stays on screen for as long as the run does.
   const taken = ["status", "merge", "logs"].includes(ui.screen) ? (ui.engine.run?.tasks ?? []).filter((t) => t.replaced) : [];
   for (const [i, t] of taken.slice(-2).entries()) if (body.length > 6) body[body.length - 1 - i] = fg("amber",
-    `⇄ ${t.id}: ${t.replaced!.cli}${t.replaced!.model ? " (" + clean(t.replaced!.model) + ")" : ""} hit its limit — ${t.cli}${t.model ? " (" + clean(t.model) + (t.effort ? ", " + t.effort : "") + ")" : ""} took over`);
+    `⇄ ${t.id}: ${clean(who({ ...t.replaced!, effort: undefined }))} hit its limit — ${clean(who(t))} took over`);
   let lines = [...top, ...body, ...footer];
   const popupRows = popup(ui, w, height);
   if (quick) {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { credentialNames, type CliName } from "@nexus/protocol";
+import { seatKey } from "./profiles.ts";
 
 /** API keys for CLIs that cannot store one themselves: one private file, never the config. */
 let file: string | undefined;
@@ -23,8 +24,8 @@ function all(): Record<string, Record<string, string>> {
 }
 
 /** The keys held for one agent, limited to the variables that agent may be given. */
-export function storedKeys(cli: CliName): Record<string, string> {
-  return Object.fromEntries(Object.entries(all()[cli] ?? {}).filter(([name, value]) =>
+export function storedKeys(cli: CliName, account?: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(all()[seatKey(cli, account)] ?? {}).filter(([name, value]) =>
     credentialNames[cli].includes(name) && typeof value === "string" && value.length > 0));
 }
 
@@ -37,12 +38,13 @@ function write(keys: Record<string, Record<string, string>>) {
   } finally { rmSync(next, { force: true }); }
 }
 
-export function saveKey(cli: CliName, name: string, value: string) {
+export function saveKey(cli: CliName, name: string, value: string, account?: string) {
   const key = value.trim();
   if (!credentialNames[cli].includes(name)) throw new Error(`${cli} does not take ${name}`);
   validateKey(key);
   const keys = all();
-  keys[cli] = { ...keys[cli], [name]: key };
+  const slot = seatKey(cli, account);
+  keys[slot] = { ...keys[slot], [name]: key };
   write(keys);
 }
 
@@ -51,9 +53,10 @@ export function validateKey(key: string) {
     throw new Error("Enter one valid API key without whitespace");
 }
 
-export function removeKeys(cli: CliName) {
+export function removeKeys(cli: CliName, account?: string) {
   const keys = all();
-  const names = Object.keys(keys[cli] ?? {});
-  if (names.length) { delete keys[cli]; write(keys); }
+  const slot = seatKey(cli, account);
+  const names = Object.keys(keys[slot] ?? {});
+  if (names.length) { delete keys[slot]; write(keys); }
   return names;
 }

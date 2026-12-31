@@ -53,6 +53,8 @@ export function summarizeUsage(db: DatabaseSync, now: number, include: CliName[]
     }
   }
   for (const row of db.prepare("SELECT * FROM quota WHERE resets_at>? AND reported_at<=?").all(now, now)) {
+    // "cli@name" rows belong to an added account; the usage screen reports the main sign-in.
+    if (String(row.cli).includes("@")) continue;
     item(row.cli as CliName).quota[String(row.window)] = { utilization: Number(row.utilization), resetsAt: Number(row.resets_at) };
   }
   return [...result.values()];

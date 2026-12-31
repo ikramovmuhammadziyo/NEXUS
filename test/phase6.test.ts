@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  accountStatus, childEnv, discoverAgents, discoverHooks, interactive, removeKeys, saveKey, sendKey, storedKeys, useKeyFile,
+  accountStatus, childEnv, discoverAgents, discoverHooks, interactive, removeKeys, saveKey, sendKey, storedKeys, useKeyFile, type AgentAdapter,
 } from "@nexus/adapters";
-import { archiveRun, lastMerge, pastRuns, pickReviewer, removeRun, renameRun, revertMerge, type EngineAction, type EnginePort } from "@nexus/core";
+import { archiveRun, checkChange, lastMerge, pastRuns, pickReviewer, removeRun, renameRun, revertMerge, type EngineAction, type EnginePort } from "@nexus/core";
 import { Config } from "@nexus/protocol";
 import { Store } from "@nexus/storage";
 import { runTui } from "@nexus/tui";
@@ -303,4 +303,18 @@ test("a failed key submission never echoes diagnostic secrets and damaged keys a
   writeFileSync(file, '{"claude": "secret-fragment"', { mode: 0o600 });
   expect(() => saveKey("claude", "ANTHROPIC_API_KEY", "another-test-key")).toThrow(/^Cannot read keys\.json/);
   expect(readFileSync(file, "utf8")).toContain("secret-fragment");
+});
+
+test("a side check whose agent is out of limit is handed to another", async () => {
+  const run = mergedRun("run-dddd");
+  // One stand-in for every CLI: codex answers with its limit, the others review.
+  const adapter: AgentAdapter = {
+    cli: "codex",
+    command: (request) => ({ cmd: "sh", args: ["-c", `echo '{"limit":${request.role.cli === "codex"}}'`] }),
+    parse: (line) => line.limit ? [{ type: "error", message: "usage limit", rateLimited: true }] : [{ type: "done", text: "looks right" }],
+  };
+  const result = await checkChange("review", { cli: "codex" }, repo, Config.parse({}), store, run, undefined, adapter, async () => ["claude"]);
+  expect(result).toEqual({ text: "looks right", by: "claude — codex hit its limit" });
+  expect(store.recentMemory(5, repo).at(-1)).toMatchObject({ author: "claude" });
+  expect(git("worktree", "list").split("\n")).toHaveLength(1);
 });

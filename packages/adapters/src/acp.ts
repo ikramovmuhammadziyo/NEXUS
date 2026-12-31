@@ -48,7 +48,7 @@ interface PromptUsage {
   cachedWriteTokens?: number;
 }
 
-const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit/i;
+const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit|hit your [\w ]{0,20}limit|(session|weekly|spend) limit/i;
 /** Spec §4: read/search/think never need an operator. */
 const SAFE_KINDS = new Set(["read", "search", "think"]);
 /** Grace between session/cancel and the hard kill of a stuck agent. */

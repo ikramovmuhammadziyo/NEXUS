@@ -32,6 +32,8 @@ export const credentialNames: Record<CliName, readonly string[]> = {
 
 export const RoleConfig = z.object({
   cli: CliName,
+  // An added sign-in of that agent (/login). Absent: the computer's own.
+  account: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,23}$/).optional(),
   env: z.record(z.string(), z.string().regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "use env:VARIABLE_NAME")).optional(),
   model: z.string().max(512).regex(/^[^\x00-\x1f\x7f]*$/, "invalid model ID").optional(),
   // Reasoning effort, in the CLI's own words (claude --effort, codex model_reasoning_effort, opencode variant).
@@ -89,6 +91,8 @@ export const Config = z.object({
   fallback: RoleConfig.optional(),
   // Another agent takes over when one runs out of limit, before the local fallback.
   handover: z.boolean().default(true),
+  // Another sign-in of the same agent takes over first, keeping its model.
+  switchAccounts: z.boolean().default(true),
   // Set by the workspace for each run (Shift+Tab); "auto" also loosens the agents' own approvals.
   mode: Mode.default("plan"),
   // Context size in tokens at which agents summarise, or "off". Absent: each CLI's own setting.
@@ -182,7 +186,8 @@ export interface TaskRecord extends TaskSpec {
   model?: string;
   effort?: string;
   /** The agent this one took over from after it ran out of limit. */
-  replaced?: { cli: CliName; model?: string; effort?: string };
+  replaced?: { cli: CliName; account?: string; model?: string; effort?: string };
+  account?: string;
   branch?: string;
   worktree?: string;
   from?: string;

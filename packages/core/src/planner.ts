@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { adapters, lendSkills, localProvider, runAcpAgent, runAgent, sharedSkills, SKILLS_DIR, type AgentAdapter } from "@nexus/adapters";
+import { adapters, lendSkills, seatKey, localProvider, runAcpAgent, runAgent, sharedSkills, SKILLS_DIR, type AgentAdapter } from "@nexus/adapters";
 import { Plan, type AgentEvent, type CliName, type Config, type RoleConfig } from "@nexus/protocol";
 import type { Store } from "@nexus/storage";
 import { z } from "zod";
 import { exclude, git, gitNoHooks, openRepo } from "./git.ts";
-import { nextStandIn, readyAgents, spentAgents, who, type ReadyAgents } from "./handover.ts";
+import { liveProbe, nextStandIn, noProbe, noteLimit, readyAgents, spentAgents, who, type AccountProbe, type ReadyAgents } from "./handover.ts";
 import { sharedMemory } from "./memory.ts";
 import { checkPlan } from "./plan.ts";
 
@@ -17,6 +17,7 @@ export async function planGoal(goal: string, repo: string, config: Config, signa
     notify?: (message: string) => void;
     plannedBy?: (role: RoleConfig) => void;
     readyAgents?: ReadyAgents;
+    probe?: AccountProbe;
   } = {}): Promise<Plan> {
   const original = { ...config.planner, readOnly: true, autoApprove: false };
   let planner = original;
@@ -52,8 +53,9 @@ ${JSON.stringify(schema)}`;
   if (skills.length) await exclude(root, `/${SKILLS_DIR}/`);
   const spent = store ? spentAgents(store) : new Set<CliName>();
   const others = extra.readyAgents ?? (adapter ? async () => [] : readyAgents);
+  const probe = extra.probe ?? (adapter ? noProbe : liveProbe);
   const switchTo = async () => {
-    const next = await nextStandIn(config, original, store, spent, others);
+    const next = await nextStandIn(config, original, store, spent, others, planner, probe);
     if (!next) return false;
     const message = `${who(planner)} hit its limit; ${who(next)} is planning instead.`;
     store?.addMemory(id, "planner", "nexus", message, root);
@@ -63,13 +65,13 @@ ${JSON.stringify(schema)}`;
   };
   const onEvent = (event: AgentEvent) => {
     if (event.type === "usage") store?.addUsage(planner.cli, planner.model, id, "planner", event);
-    if (event.type === "quota") store?.quota(planner.cli, event);
+    if (event.type === "quota") store?.quota(seatKey(planner.cli, planner.account), event);
   };
   let prompt = base;
   let problems: string[] = [];
   await gitNoHooks(root, "worktree", "add", "--detach", cwd, "HEAD");
   try {
-    if (spent.has(planner.cli)) await switchTo();
+    if (spent.has(seatKey(planner.cli, planner.account))) await switchTo();
     for (let attempt = 0; attempt < 2; attempt++) {
       const local = localProvider(planner, config.llamaEndpoint);
       const lent = lendSkills(cwd, planner.cli, skills, !!local);
@@ -77,7 +79,7 @@ ${JSON.stringify(schema)}`;
         timeoutMs: config.taskTimeoutMs, onEvent, dataDir: store?.directory, autoCompact: config.autoCompact };
       const result = planner.transport === "acp" ? await runAcpAgent(request) : await runAgent(adapter ?? adapters[planner.cli], request);
       if (!result.ok && result.rateLimited) {
-        spent.add(planner.cli);
+        await noteLimit(store, planner, result.error, spent, probe);
         if (await switchTo()) { attempt--; continue; }
       }
       if (!result.ok) throw new Error(`planner failed: ${result.error}`);

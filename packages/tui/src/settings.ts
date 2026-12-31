@@ -38,6 +38,8 @@ export function settings(config: Config): Setting[] {
     { group: 1, title: "Bootstrap command", value: config.bootstrapCommand ?? "", set: (s) => { config.bootstrapCommand = s || undefined; } },
     { group: 1, title: "Pre-merge test command", value: config.testCommand ?? "", set: (s) => { config.testCommand = s || undefined; } },
     { group: 1, title: "Task timeout", unit: "s", value: config.taskTimeoutMs / 1000, min: 1, max: 2147483, set: (s) => { config.taskTimeoutMs = Number(s) * 1000; } },
+    { group: 2, title: "Switch accounts on a limit", value: config.switchAccounts, set: (s) => { config.switchAccounts = s === "true"; } },
+    { group: 2, title: "Hand over to another agent", value: config.handover, set: (s) => { config.handover = s === "true"; } },
     { group: 2, title: "Fallback on rate limit", value: !!config.fallback, set: (s) => {
       if (s === "true" && config.enabledAgents && !config.enabledAgents.includes("opencode")) throw new Error("Enable OpenCode in /agents first");
       config.fallback = s === "true" ? { cli: "opencode" } : undefined;
