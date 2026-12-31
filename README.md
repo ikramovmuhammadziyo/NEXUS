@@ -100,7 +100,9 @@ Lists come from the installed CLIs themselves, so exact versions appear (`claude
 
 You can also type a model ID that is not in the list. In `config.json`: `{ "cli": "claude", "model": "claude-opus-5-5", "effort": "high" }`.
 
-**New role:** In `/model` or `/settings`, go down to the bottom **`[+] Add Custom Role`** row and press `Enter` (or `A`). Questions are asked in sequence: name → agent → model (and effort) → folders it may change (empty means all) → what it is responsible for. The last answer tells the planner what the role is for. In `/settings` press `Ctrl+S` to save; in `/model` it saves automatically. A role you added can be removed with `X`.
+**`/settings`** — a settings picker in the style of pi and Kimi Code: `↑/↓` chooses an option, `Enter` or `Space` opens a sub-screen or cycles a value, `←/→` cycles too, and `Esc` returns. **Roles & Agents**, **Model Routing** and **Concurrency & Isolation** open the editors; **Local Budgets** jumps to budget fields; **Theme**, **TUI mode**, **Click expands tools** (regular layout) and **Auto-compact** save immediately. `/settings roles`, `/settings limits` and `/settings budgets` jump straight to a section. In the role and limits editors, `Ctrl+S` saves.
+
+**New role:** In `/model`, or in `/settings` under **Roles & Agents**, go down to the bottom **`[+] Add Custom Role`** row and press `Enter` (or `A`). Questions are asked in sequence: name → agent → model (and effort) → folders it may change (empty means all) → what it is responsible for. The last answer tells the planner what the role is for. In the role editor press `Ctrl+S` to save; in `/model` it saves automatically. A role you added can be removed with `X`.
 
 ## Login: /login and /logout
 

@@ -5,12 +5,12 @@ import { CliName, type Config, type LogEntry, type Mode, type Plan, type RoleCon
 import type { MemoryRow, UsageSummary } from "@nexus/storage";
 import { glyphs } from "./cells.ts";
 
-export type Screen = "onboarding" | "home" | "models" | "roles" | "limits" | "plan" | "status" | "logs" |
+export type Screen = "onboarding" | "home" | "settings" | "models" | "roles" | "limits" | "plan" | "status" | "logs" |
   "agents" | "usage" | "merge" | "memory" | "help" | "mcp" | "skills" | "plugins" | "btw" | "accounts" | "runs" | "page";
 
 export const commands = [
   ["goal", "[objective]", "Plan work and run agents in parallel"],
-  ["settings", "[roles|limits]", "Set roles, models and worker limits"],
+  ["settings", "[roles|limits]", "Configure roles, limits and TUI settings"],
   ["agents", "[list|status]", "Inspect CLI agents and local models"],
   ["status", "[active]", "View progress across all workers"],
   ["logs", "[worker_id]", "Follow a worker’s output and diff"],
@@ -173,6 +173,8 @@ export interface Workspace extends ToolView {
   search: string;
   selected: number;
   field: number;
+  /** Remembered option in the `/settings` picker when returning from a sub-screen. */
+  settingsFocus: number;
   worker: number;
   scroll: number;
   chatId?: string;
@@ -191,7 +193,7 @@ export function workspace(root: string, branch: string, configPath: string, conf
     agents: [], models: {}, scanning: true, enabled: new Set(config.enabledAgents ?? CliName.options),
     usage: [], dollars: false, memory: [], worktrees: 0, warnings: [],
     goal: "", planWarnings: [], planning: false, engine: { busy: false, pending: [] }, persistent: false, mode: "plan", choice: 0, feedback: [],
-    logs: new Map(), diff: "", diffOnly: false, raw: false, search: "", selected: 0, field: 0, worker: 0,
+    logs: new Map(), diff: "", diffOnly: false, raw: false, search: "", selected: 0, field: 0, settingsFocus: 0, worker: 0,
     ...toolState(), queued: [], chat: [], scroll: 0, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
   };
 }

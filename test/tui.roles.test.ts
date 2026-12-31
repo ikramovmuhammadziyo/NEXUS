@@ -51,6 +51,8 @@ else console.log("2.1.358");
     await pause(300);
 
     await type("/settings\r");
+    await shows("Roles & Agents");
+    await type("\r"); // the first option opens Roles & Agents
     await shows("claude-opus-5-6"); // the default, spelled out once the list has arrived
     await press("\x1b[B", 7); // planner and six roles, then "[+] Add Custom Role"
     await type("\r");

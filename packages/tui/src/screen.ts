@@ -4,7 +4,7 @@ import { bg, box, clean, CURSOR, fg, fit, frame, overlay, pad, plain, rule, setT
 import { agents, help, home, onboarding } from "./home.ts";
 import { usage, memory } from "./ledger.ts";
 import { dag } from "./plan.ts";
-import { limitsPanel, modelPanel, quickRouting, rolePanel } from "./settings.ts";
+import { limitsPanel, modelPanel, quickRouting, rolePanel, settingsPanel } from "./settings.ts";
 import { active, agentIds, choices, slashMatches, type Editor, type Screen, type Workspace } from "./state.ts";
 import { accountsPanel, pagePanel, runsPanel } from "./everyday.ts";
 import { asidePanel, mcpPanel, modeTag, pluginsPanel, skillsPanel } from "./tools.ts";
@@ -12,20 +12,20 @@ import { dashboard, logs, merge } from "./workers.ts";
 import { action, controls, dot, endFit, heading, money, selected, shortPath, usagePill } from "./widgets.ts";
 
 const views: Record<Screen, (ui: Workspace, w: number, h: number) => string[]> = {
-  home, onboarding, models: modelPanel, roles: rolePanel, limits: limitsPanel, status: dashboard, logs, merge, plan: dag, agents, help, usage, memory,
+  home, onboarding, settings: settingsPanel, models: modelPanel, roles: rolePanel, limits: limitsPanel, status: dashboard, logs, merge, plan: dag, agents, help, usage, memory,
   mcp: mcpPanel, skills: skillsPanel, plugins: pluginsPanel, btw: asidePanel,
   accounts: accountsPanel, runs: runsPanel, page: pagePanel,
 };
 
 function header(ui: Workspace, w: number) {
   const setup = ui.screen === "onboarding";
-  const settings = ui.screen === "roles" || ui.screen === "limits";
+  const settings = ui.screen === "settings" || ui.screen === "roles" || ui.screen === "limits";
   const run = ui.engine.run;
   const label = setup ? "First-Run Onboarding" : settings ? "Configuration Dashboard" : "Multi-Agent Orchestrator";
   const left = [heading("NEXUS CLI v1.0"), ...(w > 104 ? [fg("muted", label)] : []),
     setup ? "System Scan" : fg("muted", "Workspace: ") + shortPath(ui.root)].join(dot);
   const planner = (ui.screen === "plan" ? ui.routing : ["status", "logs", "merge"].includes(ui.screen) ? run?.config : undefined)?.planner ?? ui.config.planner;
-  const mode = setup ? "Auto-Discovery Mode" : settings ? (ui.screen === "limits" ? "Concurrency & Isolation" : "Role & Agent Mapping") :
+  const mode = setup ? "Auto-Discovery Mode" : settings ? (ui.screen === "settings" ? "Settings" : ui.screen === "limits" ? "Concurrency & Isolation" : "Role & Agent Mapping") :
     ui.screen === "home" ? "Chat: " + clean(planner.model ?? labels[planner.cli]) :
     ui.screen === "agents" ? "/agents Status & Local Models" : ui.screen === "models" ? "/model" :
     ["mcp", "skills", "plugins", "btw"].includes(ui.screen) ? "/" + ui.screen : ui.screen === "accounts" ? "/login" : ui.screen === "runs" ? "/resume" :
@@ -49,6 +49,8 @@ function hints(ui: Workspace, w: number) {
   switch (ui.screen) {
     case "home": return "";
     case "onboarding": return fg("teal", "[L] /login") + fg("muted", " · Initial Setup · Configuration: " + shortPath(ui.configPath));
+    case "settings": return w > 100 ? "[↑/↓] Select   [Enter/Space] Open / Cycle   [←/→] Cycle   [Esc] Back" :
+      "↑↓ Select · Enter Open/Cycle · ←→ Cycle · Esc Back";
     case "roles": return w > 110 ? "[↑/↓] Role   [←/→] Field   [Enter] Change   [A] Add Role   [X] Remove   [L] Limits   [Ctrl+S] Save   [Esc] Back" :
       "↑↓ Role · ←→ Field · Enter Change · A Add · X Remove · Ctrl+S Save";
     case "models": return w > 112 ? "[↑/↓] Role  [←/→] Agent/Model/Effort  [Enter] Choose  [S] Same for agent  [A] Add  [R] Reload  [Esc] Back" :

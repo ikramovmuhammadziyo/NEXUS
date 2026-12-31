@@ -3,6 +3,8 @@ import { expect, test } from "vitest";
 import { Config } from "@nexus/protocol";
 import { differential, render, visibleWidth, workspace } from "@nexus/tui";
 import { deliberate } from "../packages/tui/src/edit.ts";
+import { settingsMenuKey } from "../packages/tui/src/mapping.ts";
+import { settingsChoices, settingsPanel } from "../packages/tui/src/settings.ts";
 import { enterScreen, leaveScreen, mouseInput } from "../packages/tui/src/terminal.ts";
 import { highlight, selectionText } from "../packages/tui/src/selection.ts";
 
@@ -17,7 +19,7 @@ test("wheel reports stay separate from actual arrow keys, pasted data and Unicod
   mouse.reset();
 });
 
-const screens = ["onboarding", "home", "models", "roles", "limits", "agents", "usage", "memory", "help", "status", "logs", "plan", "merge", "mcp", "skills", "plugins", "btw", "accounts", "page", "runs"] as const;
+const screens = ["onboarding", "home", "settings", "models", "roles", "limits", "agents", "usage", "memory", "help", "status", "logs", "plan", "merge", "mcp", "skills", "plugins", "btw", "accounts", "page", "runs"] as const;
 
 test("every screen fits 80x24, 120x36 and 160x48 with wide glyphs", () => {
   const ui = workspace("/tmp/プロジェクト-🚀", "main", "/tmp/config.json", Config.parse({}));
@@ -49,6 +51,46 @@ test("narrow diffs retain the last columns and mono routing shows the selected f
   ui.field = 4;
   expect(view()).toContain("Backend & API › Transport");
   expect(view()).toContain("Applies to future runs");
+});
+
+test("settings picker opens sub-screens and cycles simple options at once", () => {
+  const ui = workspace("/project", "main", "/config.json", Config.parse({}));
+  const opened: string[] = [], notices: string[] = [];
+  const actions = {
+    open: (screen: string) => { opened.push(screen); },
+    apply: (next: Config, notice: string) => { ui.config = next; notices.push(notice); },
+  };
+  const press = (name: string) => settingsMenuKey(ui, { name }, actions);
+  const pick = (id: string) => { ui.selected = settingsChoices(ui).findIndex((item) => item.id === id); };
+  expect(settingsPanel(ui, 120, 30).join("\n")).toContain("Roles & Agents");
+  expect(settingsPanel(ui, 80, 19).every((line) => visibleWidth(stripVTControlCharacters(line)) <= 80)).toBe(true);
+  press("return");
+  expect(opened).toEqual(["roles"]);
+  pick("limits");
+  press("space");
+  pick("budgets");
+  press("return");
+  expect(opened).toEqual(["roles", "limits", "budgets"]);
+
+  pick("theme");
+  press("right");
+  expect(ui.config.theme).toBe("light");
+  expect(notices.at(-1)).toBe("Theme light");
+
+  pick("tui");
+  press("return");
+  expect(ui.config.tui.fullscreen).toBe(false);
+  expect(settingsChoices(ui).some((item) => item.id === "click")).toBe(true);
+  pick("click");
+  press("return");
+  expect(ui.config.tui.mouseClickExpand).toBe(true);
+
+  pick("compact");
+  press("return");
+  expect(ui.config.autoCompact).toBe(150_000);
+  pick("compact");
+  press("left");
+  expect(ui.config.autoCompact).toBeUndefined();
 });
 
 test("frames are differential and atomic", () => {

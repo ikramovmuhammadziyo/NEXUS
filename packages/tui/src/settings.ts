@@ -1,7 +1,8 @@
 import { effortsFor, labels, LLAMA_ENDPOINT } from "@nexus/adapters";
 import { type RoleConfig, CliName, type Config } from "@nexus/protocol";
-import { box, clean, fg, fit, pad, rule, spaces, strong, viewport, wrapWords, type Tone } from "./cells.ts";
+import { box, clean, fg, fit, pad, rule, spaces, strong, viewport, visibleWidth, wrapWords, type Tone } from "./cells.ts";
 import { roleLabels, roles, type Workspace } from "./state.ts";
+import { compactLabel } from "./tools.ts";
 import { dot, heading, progress, selected } from "./widgets.ts";
 
 const duties: Record<string, string> = {
@@ -60,6 +61,115 @@ export function settings(config: Config): Setting[] {
     });
   }
   return fields;
+}
+
+export type SettingsAction = "roles" | "models" | "limits" | "budgets" | "usage" | "agents";
+export type SettingsChoiceId = SettingsAction | "theme" | "tui" | "click" | "compact";
+
+export interface SettingsChoice {
+  id: SettingsChoiceId;
+  label: string;
+  value: string;
+  description: string;
+  /** Present when the option opens another screen. */
+  action?: SettingsAction;
+  /** Present when Enter/Space or ←/→ cycles through values. */
+  values?: string[];
+}
+
+/** The top-level `/settings` picker, shaped like pi's SettingsList and Kimi's Settings selector. */
+export function settingsChoices(ui: Workspace): SettingsChoice[] {
+  const config = ui.config;
+  const all = roles(config);
+  const clis = new Set([...(config.enabledAgents ?? []), ...all.map(([, role]) => role.cli)]).size;
+  const budgets = Object.values(config.budgets).filter((item) => item && (item.tokens || item.usd)).length;
+  const ready = ui.agents.filter((agent) => agent.status === "Ready").length;
+  const choices: SettingsChoice[] = [
+    {
+      id: "roles", label: "Roles & Agents", value: all.length + " roles", action: "roles",
+      description: "Assign a CLI agent, model and effort to each role; add or remove custom roles.",
+    },
+    {
+      id: "models", label: "Model Routing", value: "open /model", action: "models",
+      description: "Pick the exact model and thinking effort for every role from what each CLI offers.",
+    },
+    {
+      id: "limits", label: "Concurrency & Isolation", value: config.maxWorkers + " workers · " + clis + " CLIs", action: "limits",
+      description: "Per-agent parallel slots, Git worktree isolation, timeouts and rate-limit fallback.",
+    },
+    {
+      id: "budgets", label: "Local Budgets", value: budgets ? budgets + " set" : "not set", action: "budgets",
+      description: "Rolling 5-hour token and USD limits per CLI, shown as budget bars in /usage.",
+    },
+    {
+      id: "theme", label: "Theme", value: config.theme, values: ["dark", "light", "mono"],
+      description: "Colour palette for the terminal UI. Enter or Space cycles dark, light and mono.",
+    },
+    {
+      id: "tui", label: "TUI mode", value: config.tui.fullscreen ? "Fullscreen" : "Regular", values: ["Fullscreen", "Regular"],
+      description: "Fullscreen uses the alternate screen, Regular keeps scrollback. Applies next launch.",
+    },
+    ...(config.tui.fullscreen ? [] : [{
+      id: "click" as const, label: "Click expands tools", value: config.tui.mouseClickExpand ? "On" : "Off", values: ["Off", "On"],
+      description: "Click a tool call in chat to expand or fold it. Drag still selects text.",
+    }]),
+    {
+      id: "compact", label: "Auto-compact", value: compactLabel(config.autoCompact), values: ["auto", "150k", "200k", "400k", "off"],
+      description: "Context size at which agents summarise. Auto keeps each CLI's own setting.",
+    },
+    {
+      id: "usage", label: "Usage & Quotas", value: "open /usage", action: "usage",
+      description: "Session tokens, provider quotas and rolling 5-hour budget bars for each agent.",
+    },
+    {
+      id: "agents", label: "Agents & Local Models", value: ui.agents.length ? ready + "/" + ui.agents.length + " ready" : "open /agents", action: "agents",
+      description: "Inspect installed CLI agents, health, worker slots and local llama.cpp models.",
+    },
+  ];
+  return choices;
+}
+
+export function settingsPanel(ui: Workspace, w: number, h: number) {
+  const choices = settingsChoices(ui);
+  const at = Math.max(0, Math.min(ui.selected, choices.length - 1));
+  const choice = choices[at];
+  const rowWidth = Math.max(24, w - 2);
+  const contentWidth = Math.max(20, rowWidth - 4);
+  const labelMax = Math.max(1, ...choices.map((item) => visibleWidth(clean(item.label))));
+  const valueMax = Math.max(1, ...choices.map((item) => visibleWidth(clean(item.value))));
+  const labelWidth = Math.min(labelMax, Math.max(12, contentWidth - 22));
+  const valueWidth = Math.min(valueMax, Math.max(4, contentWidth - labelWidth - 4));
+  const gap = Math.max(2, contentWidth - labelWidth - valueWidth - 2);
+  const rows = choices.map((item, index) => {
+    const chosen = index === at;
+    const marker = item.action ? "›" : "↻";
+    const label = pad(clean(item.label), labelWidth);
+    const value = fit(clean(item.value), valueWidth);
+    const right = spaces(Math.max(0, valueWidth - visibleWidth(value))) + value;
+    if (chosen) return selected("  › " + label + spaces(gap) + right + " " + marker, true);
+    return "    " + fg("ink", label) + spaces(gap) + fg("muted", right) + " " + fg("dim", marker);
+  });
+  const subtitle = "Configure agents, models, limits and terminal behaviour. Simple options save at once.";
+  const head = [
+    fg("teal", "> /settings") + "  →  " + heading("Settings"),
+    ...wrapWords(subtitle, Math.max(20, w - 2)).slice(0, 2).map((line) => fg("muted", "  " + line)),
+    "",
+  ];
+  const tail = [
+    "",
+    rule(w),
+    ...wrapWords(choice?.description ?? "", Math.max(12, w - 4)).slice(0, 3).map((line) => fg("muted", "  " + line)),
+  ];
+  const available = Math.max(1, h - head.length - tail.length);
+  let shown = Math.min(choices.length, available);
+  const indicator = choices.length > shown && available > 1;
+  if (indicator) shown = Math.min(choices.length, available - 1);
+  return [
+    ...head,
+    ...viewport(rows, shown, at),
+    ...(indicator ? [fg("dim", `  (${at + 1}/${choices.length})`)] : []),
+    ...tail,
+  ];
 }
 
 export function rolePanel(ui: Workspace, w: number, h: number) {

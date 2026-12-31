@@ -14,7 +14,7 @@ import { redact, usageCsv, writeConfig, type Store } from "@nexus/storage";
 import { clean } from "./cells.ts";
 import { logText } from "./widgets.ts";
 import { dialogKey, edit, openDialog, deliberate } from "./edit.ts";
-import { jumpBudgets, modelsKey, reassign, routeRoles, settingsKey } from "./mapping.ts";
+import { jumpBudgets, modelsKey, reassign, routeRoles, settingsKey, settingsMenuKey } from "./mapping.ts";
 import { agentIds, clamp, Ring, roles, selectedTask, slashMatches, workspace, type Screen, type Workspace } from "./state.ts";
 import { terminal, type Press } from "./terminal.ts";
 import { render } from "./screen.ts";
@@ -177,6 +177,7 @@ export async function runTui(options: TuiOptions) {
     clearInput();
     if (screen === "roles" || screen === "limits") ui.draft = structuredClone(ui.config);
     else ui.draft = undefined;
+    if (screen === "settings") ui.selected = ui.settingsFocus;
     if (screen === "usage" || screen === "agents") refreshUsage();
     if (screen === "agents" || screen === "limits") task(probe());
     if (screen === "models" || screen === "roles") loadModels();
@@ -466,7 +467,15 @@ export async function runTui(options: TuiOptions) {
         extra.command("/resume", arg);
         break;
       case "/plan": setMode("plan"); if (arg) task(plan(arg)); break;
-      case "/settings": open(arg === "limits" ? "limits" : "roles"); break;
+      case "/settings": {
+        const what = arg.toLowerCase();
+        if (!what) { ui.settingsFocus = 0; open("settings"); }
+        else if (what === "roles") open("roles");
+        else if (what === "limits") open("limits");
+        else if (what === "budgets") { open("limits"); jumpBudgets(ui); }
+        else throw new Error("Usage: /settings [roles|limits|budgets]");
+        break;
+      }
       case "/agents": open("agents"); break;
       case "/model":
       case "/models": open("models"); break;
@@ -733,6 +742,7 @@ export async function runTui(options: TuiOptions) {
         if (ui.aside && ui.aside.answer === undefined && !ui.aside.error) { asking?.abort(); ui.aside = undefined; }
         return open(ui.engine.busy ? "status" : ui.plan ? "plan" : "home");
       }
+      if (ui.previous === "settings" && ["roles", "limits", "models", "usage", "agents"].includes(ui.screen)) return open("settings");
       return open(ui.previous === "status" && ui.screen !== "status" ? "status" : "home");
     }
     if (key.text === "/" && !ui.prompt.value && ui.screen === "logs" && !ui.diffOnly)
@@ -762,6 +772,14 @@ export async function runTui(options: TuiOptions) {
           ui.notice = notice + " · saved";
           loadModels();
         }, () => loadModels(true));
+      case "settings":
+        return settingsMenuKey(ui, key, {
+          open: (target) => {
+            if (target === "budgets") { open("limits"); jumpBudgets(ui); }
+            else open(target);
+          },
+          apply: (next, notice) => keep(next, notice),
+        });
       case "roles":
       case "limits":
         return settingsKey(ui, key, () => save(ui.draft!), () => task(probe()));

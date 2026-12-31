@@ -208,7 +208,8 @@ esac
         record("shell")
         key("\x1b")
         for command, marker, name in [
-            ("agents", "WORKER SLOTS", "agents"), ("settings", "Add Custom Role", "roles"),
+            ("agents", "WORKER SLOTS", "agents"), ("settings", "Roles & Agents", "settings"),
+            ("settings roles", "Add Custom Role", "roles"),
             ("settings limits", "CONCURRENCY LIMITS", "limits"), ("model", "Models your agents offer", "models"),
         ]:
             key("/" + command + "\r")

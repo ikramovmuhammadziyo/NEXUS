@@ -1,9 +1,10 @@
 import { effortsFor } from "@nexus/adapters";
 import { CliName, Config, RoleConfig } from "@nexus/protocol";
 import { openDialog } from "./edit.ts";
-import { columns, settings } from "./settings.ts";
+import { columns, settings, settingsChoices, type SettingsAction } from "./settings.ts";
 import { builtInRoles, roles, type Workspace } from "./state.ts";
 import type { Press } from "./terminal.ts";
+import { compactLabel, compactNotice, parseCompact } from "./tools.ts";
 
 const split = (s: string) => s.split(",").map((v) => v.trim()).filter(Boolean);
 
@@ -128,6 +129,57 @@ export function reassign(ui: Workspace) {
 
 export function jumpBudgets(ui: Workspace) {
   ui.selected = settings(ui.draft!).findIndex((item) => item.group === 3);
+}
+
+export interface SettingsMenuActions {
+  open: (screen: SettingsAction) => void;
+  apply: (next: Config, notice: string) => void;
+}
+
+function cycleSetting(ui: Workspace, id: string, step: 1 | -1, apply: SettingsMenuActions["apply"]) {
+  const config = structuredClone(ui.config);
+  const next = (values: string[], current: string) => values[(values.indexOf(current) + values.length + step) % values.length];
+  let notice = "";
+  switch (id) {
+    case "theme":
+      config.theme = next(["dark", "light", "mono"], config.theme) as Config["theme"];
+      notice = "Theme " + config.theme;
+      break;
+    case "tui":
+      config.tui.fullscreen = !config.tui.fullscreen;
+      notice = "TUI mode " + (config.tui.fullscreen ? "Fullscreen" : "Regular") + " · applies next launch";
+      break;
+    case "click":
+      config.tui.mouseClickExpand = !config.tui.mouseClickExpand;
+      notice = "Click expands tools " + (config.tui.mouseClickExpand ? "On" : "Off");
+      break;
+    case "compact":
+      config.autoCompact = parseCompact(next(["auto", "150k", "200k", "400k", "off"], compactLabel(config.autoCompact)));
+      notice = compactNotice(config.autoCompact);
+      break;
+    default: return;
+  }
+  apply(config, notice);
+}
+
+/** Keyboard handling for the top-level `/settings` picker. */
+export function settingsMenuKey(ui: Workspace, key: Press, actions: SettingsMenuActions) {
+  const choices = settingsChoices(ui);
+  const n = choices.length;
+  if (!n) return;
+  if (key.name === "up" || key.name === "down" || key.name === "tab") {
+    ui.selected = (ui.selected + n + (key.name === "up" || key.shift ? -1 : 1)) % n;
+    ui.settingsFocus = ui.selected;
+    return;
+  }
+  const choice = choices[Math.max(0, Math.min(ui.selected, n - 1))];
+  if (key.name === "left" || key.name === "right") {
+    if (choice.values) cycleSetting(ui, choice.id, key.name === "left" ? -1 : 1, actions.apply);
+    return;
+  }
+  if (key.name !== "return" && key.name !== "space") return;
+  if (choice.action) return actions.open(choice.action);
+  if (choice.values) cycleSetting(ui, choice.id, 1, actions.apply);
 }
 
 export function settingsKey(ui: Workspace, key: Press, save: () => void, probe: () => void) {
