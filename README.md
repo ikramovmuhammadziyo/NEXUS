@@ -8,7 +8,7 @@
 [![Telegram](https://img.shields.io/badge/telegram-community-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/NexusCLI)
 [![npm](https://img.shields.io/npm/v/nexus-cli-agent?style=for-the-badge&logo=npm&color=CB3837)](https://www.npmjs.com/package/nexus-cli-agent)
 [![npm downloads](https://img.shields.io/npm/dm/nexus-cli-agent?style=for-the-badge&logo=npm&color=CB3837)](https://www.npmjs.com/package/nexus-cli-agent)
-[![Donate](https://img.shields.io/badge/donate-coming_soon-FF813F?style=for-the-badge&logo=buymeacoffee&logoColor=white)](#support)
+[![Sponsor](https://img.shields.io/badge/sponsor-GitHub%20Sponsors-EA4AAA?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sponsors/ikramovmuhammadziyo)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3DA639?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](#license)
 
 </div>
@@ -211,8 +211,9 @@ Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kim
 ## Support
 
 - Join the [Discord](https://discord.gg/NNCSsbnHX) or [Telegram](https://t.me/NexusCLI) community to ask questions, share feedback, and follow updates.
-- npm publishing and donation options are coming soon. Once `npm` and Buy Me a Coffee are set up, the badges at the top will link directly to them.
-- In the meantime, starring the repo and sharing it with other developers is a great way to support the project.
+- Sponsor the project through [GitHub Sponsors](https://github.com/sponsors/ikramovmuhammadziyo) — works globally, including Uzbekistan.
+- Local Uzbekistan payment options (Payme / Click / Uzcard / Humo) are coming soon.
+- Starring the repo and sharing it with other developers is also a great way to support the project.
 
 ## License
 
