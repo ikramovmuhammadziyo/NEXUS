@@ -8,7 +8,7 @@
 [![Telegram](https://img.shields.io/badge/telegram-community-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/NexusCLI)
 [![npm](https://img.shields.io/badge/npm-coming_soon-CB3837?style=for-the-badge&logo=npm&logoColor=white)](#installation)
 [![Donate](https://img.shields.io/badge/donate-coming_soon-FF813F?style=for-the-badge&logo=buymeacoffee&logoColor=white)](#support)
-[![License: MIT](https://img.shields.io/badge/license-MIT-3DA639?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3DA639?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](#license)
 
 </div>
 
@@ -211,4 +211,9 @@ Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kim
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Dual-licensed under either of:
+
+- [MIT License](LICENSE)
+- [Apache License, Version 2.0](LICENSE-APACHE)
+
+at your option. Contributions are accepted under the same dual license unless stated otherwise.

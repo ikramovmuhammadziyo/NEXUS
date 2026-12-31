@@ -1,7 +1,7 @@
 {
   "name": "nexus",
   "private": true,
-  "license": "MIT",
+  "license": "(MIT OR Apache-2.0)",
   "type": "module",
   "bin": {
     "nexus": "packages/cli/src/main.ts"
