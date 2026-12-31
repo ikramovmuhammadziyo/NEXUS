@@ -27,7 +27,7 @@ nexus status | logs <id> | usage | merge | retry
 nexus attach               # fonda ishlayotgan swarm'ga qayta ulanish
 ```
 
-Oynada `/` buyruqlar ro'yxatini ochadi: `/goal`, `/model`, `/settings`, `/agents`, `/status`, `/logs`, `/usage`, `/merge`, `/memory`, `/btw`, `/export`, `/mcp`, `/skills`, `/plugins`, `/autocompact`, `/mode`, `/detach`.
+Oynada `/` buyruqlar ro'yxatini ochadi, `/help` hammasini ko'rsatadi ([Buyruqlar](#buyruqlar)).
 
 | | |
 |---|---|
@@ -74,6 +74,42 @@ Ro'yxatlar o'rnatilgan CLI'larning o'zidan olinadi, shuning uchun aniq versiyala
 Ro'yxatda yo'q model ID'sini qo'lda yozsa ham bo'ladi. `config.json`da: `{ "cli": "claude", "model": "claude-opus-5-5", "effort": "high" }`.
 
 **Yangi rol:** `/model` yoki `/settings`da eng pastdagi **`[+] Add Custom Role`** qatoriga tushib `Enter` bosing (yoki `A`). Savollar ketma-ket beriladi: nomi → agent → model (va effort) → o'zgartira oladigan papkalar (bo'sh bo'lsa hammasi) → vazifasi. Oxirgi javob planner'ga shu rol nima uchunligini aytadi. `/settings`da `Ctrl+S` bilan saqlanadi, `/model`da o'zi saqlanadi. O'zingiz qo'shgan rol `X` bilan o'chiriladi.
+
+## Kirish: /login va /logout
+
+`/login` bitta ekranda har bir agentning holatini ko'rsatadi: kirilgan, sozlangan, kirilmagan yoki o'rnatilmagan. Har bir CLI'ni alohida ochish shart emas. Birinchi ishga tushishda `L` shu ekranni ochadi.
+
+Agent ustida `Enter`: CLI'ning o'z login'i (NEXUS ekrani to'xtab turadi, tugagach qaytasiz) yoki API key. `/login claude` to'g'ridan-to'g'ri o'sha agentni ochadi.
+
+| Agent | Akkaunt | API key |
+|---|---|---|
+| `claude` | obuna yoki Console | NEXUS saqlaydi |
+| `codex` | ChatGPT | `codex` o'zi saqlaydi |
+| `opencode` | `opencode auth login` | o'sha buyruqda |
+| `qwen` | qwen ichida `/auth` | NEXUS saqlaydi (DashScope, OpenRouter, OpenAI) |
+| `agy` | Google | NEXUS saqlaydi |
+| `kimi` | `kimi login` | kimi ichida `/provider` |
+
+Key ekranda nuqtalar bilan ko'rinadi va config, log yoki buyruq qatoriga tushmaydi. NEXUS saqlaydiganlari `~/.local/share/nexus/keys.json`da (faqat sizga o'qiladi) va faqat o'sha agentga beriladi. `/logout` avval so'raydi: CLI'dan chiqish butun kompyuterda ta'sir qiladi, nafaqat NEXUS'da.
+
+## Buyruqlar
+
+| Buyruq | Nima qiladi |
+|---|---|
+| `/review`, `/security-review` | O'zgarishni yozmagan boshqa agent tekshiradi (faqat o'qiydi). Commit qilinmagan o'zgarish bo'lmasa, oxirgi run olinadi. Agentning limiti tugagan bo'lsa, boshqasi o'rnini oladi. Natija umumiy memory'ga ham yoziladi. |
+| `/verify` | Tasdiqlaganingizdan keyin agent vaqtinchalik nusxada build va test qiladi; uning o'zgarishlari tashlab yuboriladi. |
+| `/simplify`, `/init` | Bitta vazifali reja tuzadi: kodni soddalashtirish yoki `AGENTS.md` va `CLAUDE.md` yozish. Avval siz tasdiqlaysiz. |
+| `/diff [run\|working]` | Run yoki commit qilinmagan o'zgarishlar. |
+| `/resume` | Oldingi run'lar: ochib qayta urinish, tekshirish yoki merge qilish. |
+| `/rename`, `/archive`, `/delete` | Run'ga nom berish, yashirish, o'chirish (worktree va merge qilinmagan branch'lari bilan, so'rab). |
+| `/rewind` | NEXUS qilgan oxirgi merge'ni yangi commit bilan qaytaradi; tarix saqlanadi. |
+| `/stop [task]` | Bitta yoki hamma agentni to'xtatadi. |
+| `/clear`, `/new` | Toza boshlash; umumiy memory qoladi. |
+| `/copy` | Ekrandagi javob, diff yoki rejani clipboard'ga. |
+| `/permissions`, `/hooks`, `/doctor` | So'ramasdan ruxsat berilganlar, ishlaydigan hook'lar, tekshiruv. |
+| `/theme`, `/statusline`, `/keymap` | Ranglar, pastki qator, o'zingizning `Ctrl+harf` tugmalaringiz. |
+
+`claude` va `codex`ning o'z xizmatiga bog'liq buyruqlari (`/fast`, `/voice`, `/ide`, `/schedule` va h.k.) qo'shilmadi.
 
 ## Rejimlar (Shift+Tab)
 
@@ -152,3 +188,4 @@ Agent o'z yo'llaridan tashqariga yozsa, vazifa karantinda qoladi. `/merge` ekran
 ## Hali tekshirilmagan
 
 `agy`ning haqiqiy ishi (Google login yoki `GEMINI_API_KEY` kerak), `qwen` va `kimi` bulut serverlari bilan, terminallarda miltillashni ko'z bilan tekshirish va Windows. Batafsil: [docs/spec-conformance.md](docs/spec-conformance.md) va [docs/implementation-plan.md](docs/implementation-plan.md).
+# NEXUS
