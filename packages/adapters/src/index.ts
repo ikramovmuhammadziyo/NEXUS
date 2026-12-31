@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { toolCall, toolTracker } from "./tools.ts";
 import { createInterface } from "node:readline";
 import type { AgentEvent, CliName, RoleConfig } from "@nexus/protocol";
 import { codex } from "./codex.ts";
@@ -40,7 +41,7 @@ export interface AgentAdapter {
 
 export interface RunResult { ok: boolean; text: string; error?: string; rateLimited: boolean; cancelled?: boolean }
 
-const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit|hit your [\w ]{0,20}limit|(session|weekly|spend) limit/i;
+const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit|hit your [\w -]{0,30}limit|(session|weekly|spend) limit/i;
 const failure = (message: string): AgentEvent => ({ type: "error", message, rateLimited: RATE_LIMIT.test(message) });
 
 export const claude: AgentAdapter = {
@@ -78,7 +79,7 @@ export const claude: AgentAdapter = {
     if (m.type === "assistant") {
       return (m.message?.content ?? []).flatMap((block: any): AgentEvent[] =>
         block.type === "text" ? [{ type: "text", text: block.text }]
-          : block.type === "tool_use" ? [{ type: "tool", name: block.name }] : []);
+          : block.type === "tool_use" ? [{ type: "tool", name: block.name, call: toolCall(block.id, block.name, block, "running") }] : []);
     }
     if (m.type === "rate_limit_event") {
       const info = m.rate_limit_info ?? {};
@@ -88,9 +89,12 @@ export const claude: AgentAdapter = {
       return events;
     }
     if (m.type === "user") {
+      const results = (Array.isArray(m.message?.content) ? m.message.content : []).filter((b: any) => b.type === "tool_result");
       const task = m.tool_use_result?.task, change = m.tool_use_result?.statusChange;
       if (task?.id && task.subject) return [{ type: "plan", steps: [{ id: String(task.id), title: task.subject, status: "pending" }] }];
       if (change?.to) return [{ type: "plan", steps: [{ id: String(m.tool_use_result.taskId), status: change.to }] }];
+      if (results.length) return results.map((b: any) => ({ type: "tool", name: "Tool",
+        call: toolCall(b.tool_use_id, "Tool", b, "completed") }));
       return [];
     }
     if (m.type !== "result") return [];
@@ -123,7 +127,12 @@ export const opencode: AgentAdapter = {
   parse(m) {
     const part = m.part ?? {};
     if (m.type === "text") return [{ type: "text", text: part.text ?? "" }];
-    if (m.type === "tool_use") return [{ type: "tool", name: part.tool }];
+    if (m.type === "tool_use") {
+      const state = part.state ?? {};
+      const call = toolCall(part.callID ?? part.id, part.tool ?? "Tool", { ...state, durationMs: state.time?.end - state.time?.start },
+        ["pending", "running"].includes(state.status) ? "running" : "completed");
+      return [{ type: "tool", name: part.tool, call }];
+    }
     // 1.x nests the text under error.data, 2.x puts it on error itself.
     if (m.type === "error") return [failure(m.error?.data?.message ?? m.error?.message ?? m.error?.name ?? "opencode error")];
     if (m.type !== "step_finish") return [];
@@ -173,6 +182,7 @@ export async function runAgent(adapter: AgentAdapter, request: RunRequest): Prom
       cwd: request.cwd, env, detached: process.platform !== "win32",
     });
     if (child.pid) request.onSpawn?.(child.pid);
+    const track = toolTracker();
     let streamed = "", final = "", stderr = "", done = false, stopReason = "";
     let error: Extract<AgentEvent, { type: "error" }> | undefined;
 
@@ -188,6 +198,7 @@ export async function runAgent(adapter: AgentAdapter, request: RunRequest): Prom
         const raw = safe.json(message);
         if (raw !== line) message = JSON.parse(raw);
         for (const event of adapter.parse(message)) {
+          if (event.type === "tool" && event.call) event.call = track(event.call);
           if (event.type === "text") {
             // codex sends whole messages, the others may send pieces of one.
             streamed = (streamed + (adapter.cli === "codex" && streamed ? "\n" : "") + event.text).slice(-2_000_000);

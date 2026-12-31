@@ -1,5 +1,5 @@
 import {
-  accountStatus, claudeIdentity, discoverAgents, inspectAgent, listAccounts, readLimits, seatKey, type Limit,
+  accountStatus, claudeIdentity, discoverAgents, inspectAgent, listAccounts, readLimits, resetTime, seatKey, type Limit,
 } from "@nexus/adapters";
 import type { CliName, Config, RoleConfig } from "@nexus/protocol";
 import type { Store, UsageSummary } from "@nexus/storage";
@@ -20,7 +20,7 @@ export const liveProbe: AccountProbe = {
     if (!account && !listAccounts(cli).length) return true;
     return signedIn((await accountStatus(await inspectAgent(cli), undefined, account)).state);
   },
-  limits: async (cli, account) => (await readLimits(cli, account))?.limits,
+  limits: async (cli, account) => (await readLimits(cli, account, 5000))?.limits,
 };
 /** For stand-in agents in tests, which have no accounts to ask. */
 export const noProbe: AccountProbe = { signedIn: async () => true, limits: async () => undefined };
@@ -101,7 +101,7 @@ async function usable({ cli, account, env, model }: RoleConfig, store: Store | u
 }
 
 // Messages that mean the limit is used up, as opposed to a passing 429.
-const EXHAUSTED = /usage limit|hit your [\w ]{0,20}limit|(session|weekly|spend) limit|limit rejected|quota/i;
+const EXHAUSTED = /usage limit|hit your [\w -]{0,30}limit|(session|weekly|spend) limit|limit rejected|quota/i;
 const COOLDOWN = 30 * 60_000;
 
 /** A sign-in refused work: remember until when, so the next task does not knock on it again. */
@@ -109,7 +109,11 @@ export async function noteLimit(store: Store | undefined, role: RoleConfig, erro
   const seat = seatKey(role.cli, role.account);
   spent.add(seat);
   if (!store) return;
-  const limits = await probe.limits(role.cli, role.account);
+  if (store.spentSeats().includes(seat)) return;
+  const reset = role.cli === "claude" && EXHAUSTED.test(error) && error.match(/\bresets?\s+(.+)/i)?.[1];
+  const at = reset && resetTime(reset);
+  if (at) return store.quota(seat, { type: "quota", window: "limit", utilization: 1, resetsAt: at });
+  const limits = await probe.limits(role.cli, role.account).catch(() => undefined);
   if (limits?.some((l) => l.utilization >= 1)) return store.setLimits(seat, limits);
   if (EXHAUSTED.test(error)) store.quota(seat, { type: "quota", window: "limit", utilization: 1, resetsAt: Date.now() + COOLDOWN });
 }
@@ -131,11 +135,21 @@ export async function nextStandIn(config: Config, original: RoleConfig, store: S
   const account = await nextAccount(config, current, store, spent, probe);
   if (account) return account;
   if (!config.handover) return;
-  for (const cli of standIns(config, await ready(config), store?.usage() ?? [], spent, store)) {
+  const candidates = (await ready(config)).filter((cli) => cli !== current.cli);
+  const cache = new Map<string, Limit[] | undefined>();
+  if (store) await Promise.all(candidates.flatMap((cli) => seats(config, cli, spent).map(async (name) => {
+    const key = seatKey(cli, name);
+    const limits = await probe.limits(cli, name).catch(() => undefined);
+    cache.set(key, limits);
+    if (limits?.length) store.setLimits(key, limits);
+  })));
+  const checked = { signedIn: probe.signedIn.bind(probe), limits: (cli: CliName, name?: string) =>
+    cache.has(seatKey(cli, name)) ? Promise.resolve(cache.get(seatKey(cli, name))) : probe.limits(cli, name) };
+  for (const cli of standIns(config, candidates, store?.usage() ?? [], spent, store)) {
     if (cli === current.cli) continue;
     for (const name of seats(config, cli, spent)) {
       const role = { ...standInRole(config, cli, original), ...(name ? { account: name } : {}) };
-      if (await usable(role, store, spent, probe)) return role;
+      if (await usable(role, store, spent, checked)) return role;
     }
   }
 }

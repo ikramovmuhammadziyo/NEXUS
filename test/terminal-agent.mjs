@@ -39,6 +39,23 @@ else if (args[0] === "debug") emit({ models: ["gpt-5.3-codex", "gpt-5.4"].map((s
   supported_reasoning_levels: ["low", "medium", "high", "xhigh"].map((effort) => ({ effort })) })) });
 else if (args[0] === "api") emit({ data: [{ providerID: "opencode", id: "example", variants: [] }] });
 else if (args[0] === "models") console.log("gemini-3-pro\ngemini-3-flash");
+else if (cli === "claude" && existsSync(join(home, "chat-mode"))) {
+  assert(!args.includes("--json-schema"));
+  const prompt = input();
+  assert.match(readFileSync("README.md", "utf8"), /unfinished edit/);
+  if (prompt.endsWith("Follow up")) {
+    assert.match(prompt, /First response/);
+    file("new.txt", "edited in chat");
+    done(["Transcript start", ...Array.from({length: 54}, (_, i) => "Line " + i), "Followup complete"].join("\n"));
+  } else {
+    const block = (type, data) => emit({type, message: {content: [data]}});
+    for (const [i, command] of ["ls src", "git status --short", "cat README.md"].entries()) {
+      block("assistant", {type:"tool_use",name:"Bash",id:"cmd"+i,input:{command}});
+      block("user", {type:"tool_result",tool_use_id:"cmd"+i,content:"expanded-only-"+i});
+    }
+    done("First response");
+  }
+}
 else if (cli === "claude" && args.includes("--json-schema")) {
   const prompt = input();
   assert.match(prompt, /SHARED MEMORY/);

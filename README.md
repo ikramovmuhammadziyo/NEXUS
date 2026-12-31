@@ -36,7 +36,7 @@ npm link          # makes the `nexus` command work from this folder
 
 ## Usage
 
-Inside a clean git repo that has at least one commit:
+Inside your project folder:
 
 ```bash
 nexus                      # terminal window (first run discovers agents)
@@ -46,7 +46,11 @@ nexus status | logs <id> | usage | merge | retry
 nexus attach               # reattach to a swarm running in the background
 ```
 
-In the UI, `/` opens the command list and `/help` shows everything ([Commands](#commands)).
+Type a message and press Enter to talk to the agent selected under Planner in `/model`. It works directly in your current folder, including uncommitted changes. Follow-up messages include recent conversation and project memory. Use PgUp/PgDn to scroll, Ctrl+C to interrupt, `/chat` to return and `/clear` to clear the conversation.
+
+Use `/goal` explicitly for parallel work in isolated Git branches. Commit or stash your edits before starting that workflow. Type `/` to browse commands and `/help` for shortcuts.
+
+In chat, three consecutive successful commands form a compact tree. Press **Ctrl+O** to expand or collapse tool output. Each preview shows up to 50 lines. Failed commands show the last three nonempty lines even when collapsed. Scroll the conversation with the mouse wheel, a two-finger trackpad gesture or **PgUp/PgDn**. **↑/↓** recalls previous prompts.
 
 | | |
 |---|---|
@@ -119,7 +123,7 @@ Keys are shown as dots and never appear in config, logs, or the command line. Ke
 | `/verify` | After you approve, an agent builds and runs tests in a temporary copy; its changes are discarded. |
 | `/simplify`, `/init` | Plans a single-task job: simplify code or write `AGENTS.md` and `CLAUDE.md`. You approve first. |
 | `/diff [run\|working]` | Shows a run's diff or uncommitted working changes. |
-| `/resume` | Previous runs: open and retry, review, or merge them. |
+| `/resume [id]` | Chats and runs in this project, most recent first. Select a CHAT with ↑/↓ and press Enter to continue it. R renames, A archives, H shows archived sessions and D deletes after confirmation. |
 | `/rename`, `/archive`, `/delete` | Name a run, hide it, or delete it (with its worktree and unmerged branches, after asking). |
 | `/rewind` | Reverts the last merge NEXUS made with a new commit; history is preserved. |
 | `/stop [task]` | Stops one agent or all agents. |
@@ -177,6 +181,8 @@ NEXUS does not touch agents' own settings: shared items are provided only for th
 With `transport: "acp"`, when an agent asks for permission, `y / n / s / a` appears in the UI (accepted after half a second of not typing). The same applies to `Enter` for merging. Data lives in `~/.local/share/nexus/`.
 
 ### When one agent hits its limit, another takes over
+
+Chat retries the same message with recent conversation and shared project memory. After any eligible alternate sign-in, NEXUS prefers the enabled agent with the most reported quota remaining. Unknown quotas follow. The chat shows the responding agent and model. Your default Planner setting stays in place.
 
 For example, if `codex` is selected for `backend` but hits its limit, whichever enabled and logged-in agent has the most limit left continues that task from where it stopped. The screen shows `⇄ api: codex hit its limit — claude (model) took over`, and this is also written to shared memory and `/export`. To disable: `"handover": false`.
 

@@ -70,7 +70,7 @@ const when = (t: number) => new Date(t).toLocaleString("sv-SE").slice(0, 16);
 
 export function runsPanel(ui: Workspace, w: number, h: number) {
   const runs = ui.runs ?? [];
-  const title = heading("Past runs" + (ui.archived ? " · archived shown" : ""));
+  const title = heading("Past runs & chats" + (ui.archived ? " · archived shown" : ""));
   if (!runs.length) return box(w, title, ["No runs here yet. Type /goal followed by what you want.", "", fg("muted", "H show archived  ·  Esc back")]);
   const rows = runs.map((r, i) => {
     const colour = r.status === "MERGED" || r.status === "READY" ? "green" : r.status === "FAILED" ? "red" : r.status === "CANCELLED" ? "dim" : "amber";
@@ -358,10 +358,28 @@ export function everyday(ctx: Context) {
     }));
   }
 
+  function sessions() {
+    return [...store.chats(root, ui.archived), ...pastRuns(store, root, ui.archived)].sort((a,b) => b.createdAt - a.createdAt);
+  }
+
+  function restoreChat(id: string) {
+    const chat = store.transcript(root, id);
+    if (!chat.length) throw new Error("Chat no longer available");
+    ctx.forgetPlan();
+    ui.chatId = id;
+    ui.chat = chat;
+    open("home");
+  }
+
   function resume(arg: string) {
+    if (arg) {
+      const matches = store.chats(root, true).filter((c) => c.runId.startsWith(arg));
+      if (matches.length > 1) throw new Error("Use a longer chat ID");
+      if (matches.length) return restoreChat(matches[0].runId);
+    }
     if (arg) return ctx.openRun(findRun(arg).runId);
     open("runs");
-    ui.runs = pastRuns(store, root, ui.archived);
+    ui.runs = sessions();
   }
 
   function remove(run: RunRecord) {
@@ -371,7 +389,7 @@ export function everyday(ctx: Context) {
         idle();
         task(removeRun(store, run).then(() => {
           if (ui.engine.run?.runId === run.runId) { ui.engine.run = undefined; ctx.engine.send({ type: "open" }); }
-          if (ui.screen === "runs") { ui.runs = pastRuns(store, root, ui.archived); ui.selected = clamp(ui.selected, ui.runs.length); }
+          if (ui.screen === "runs") { ui.runs = sessions(); ui.selected = clamp(ui.selected, ui.runs.length); }
           ctx.refresh();
           ui.notice = "Deleted run " + run.runId.slice(0, 8);
         }));
@@ -381,7 +399,7 @@ export function everyday(ctx: Context) {
   function rename(run: RunRecord, name: string) {
     const apply = (value: string) => {
       renameRun(store, run.runId, value);
-      if (ui.screen === "runs") ui.runs = pastRuns(store, root, ui.archived);
+      if (ui.screen === "runs") ui.runs = sessions();
       ui.notice = value.trim() ? "Named " + value.trim() : "Name removed";
     };
     if (name) return apply(name);
@@ -391,7 +409,7 @@ export function everyday(ctx: Context) {
   function archive(run: RunRecord) {
     const on = !store.events(run.runId, "archived").at(-1)?.data.on;
     archiveRun(store, run.runId, on);
-    if (ui.screen === "runs") { ui.runs = pastRuns(store, root, ui.archived); ui.selected = clamp(ui.selected, ui.runs.length); }
+    if (ui.screen === "runs") { ui.runs = sessions(); ui.selected = clamp(ui.selected, ui.runs.length); }
     ui.notice = on ? "Archived · /resume then H shows it" : "Restored from the archive";
   }
 
@@ -607,11 +625,24 @@ export function everyday(ctx: Context) {
       if (press.name === "return") signIn(list[ui.selected]!);
       if (press.name === "x") signOut(list[ui.selected]!);
     } else if (ui.screen === "runs") {
-      if (press.name === "h") { ui.archived = !ui.archived; ui.runs = pastRuns(store, root, ui.archived); ui.selected = 0; return; }
+      if (press.name === "h") { ui.archived = !ui.archived; ui.runs = sessions(); ui.selected = 0; return; }
       const list = ui.runs ?? [];
       if (delta) ui.selected = clamp(ui.selected + Math.sign(delta), list.length);
       const past = list[ui.selected];
       if (!past) return;
+      if (past.status === "CHAT") {
+        const edit = (action: "rename" | "archive" | "delete", name?: string) => {
+          store.editChat(root, past.runId, action, name);
+          if (action === "delete" && ui.chatId === past.runId) { ui.chat = []; ui.chatId = undefined; }
+          ui.runs = sessions();
+          ui.selected = clamp(ui.selected, ui.runs.length);
+        };
+        if (press.name === "return") restoreChat(past.runId);
+        if (press.name === "r") openDialog(ui, "Name chat", (value) => edit("rename", value), undefined, past.name ?? "");
+        if (press.name === "a") edit("archive");
+        if (press.name === "d") confirm(ui, "Delete chat", "Delete", "Remove the entire conversation? Shared memory stays.", () => edit("delete"));
+        return;
+      }
       if (press.name === "return") ctx.openRun(past.runId);
       if (press.name === "r") rename(findRun(past.runId), "");
       if (press.name === "a") archive(findRun(past.runId));

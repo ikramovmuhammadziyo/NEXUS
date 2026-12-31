@@ -40,10 +40,11 @@ test("qwen: a clean run streams text, then usage, then done", () => {
   expect(events[2]).toEqual({ type: "done", text: "OK" });
 });
 
-test("qwen: tool_use reports as a tool, tool_result lines are ignored", () => {
+test("qwen: tool use and result have the same ID", () => {
   const events = replay("tool");
-  expect(events.map((e) => e.type)).toEqual(["tool", "text", "usage", "done"]);
-  expect(events[0]).toEqual({ type: "tool", name: "run_shell_command" });
+  expect(events.map((e) => e.type)).toEqual(["tool", "tool", "text", "usage", "done"]);
+  expect(events[0]).toMatchObject({ type: "tool", call: { id: "call_1", title: "echo hi" } });
+  expect(events[1]).toMatchObject({ type: "tool", call: { id: "call_1", output: "hi" } });
   expect(events.at(-1)).toEqual({ type: "done", text: "OK" });
 });
 

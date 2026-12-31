@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`plan, status, merge and home render the same frames > home 80x24 1`] = `
-" NEXUS CLI v1.0  ·  Workspace: /repo         [ Swarm: Idle ]  [ Git Worktrees ]
+" NEXUS CLI v1.0  ·  Workspace: /repo   [ Chat: Claude Code ]  [ Git Worktrees ]
  ──────────────────────────────────────────────────────────────────────────────
  Welcome to NEXUS CLI — Local Multi-Agent Swarm Orchestrator
  Running local orchestration across isolated Git branches.
@@ -10,7 +10,7 @@ exports[`plan, status, merge and home render the same frames > home 80x24 1`] = 
    No active CLI agents. Open /agents to rescan.
 
  Current repository: /repo (main)
- Type / to browse available slash commands or enter a natural language goal.
+ Send a message to chat or edit files. Use /goal for parallel work.
 
  Last swarm r1  ·  READY  ·  ログイン画面を作る 🔐  /status
 
@@ -22,14 +22,14 @@ exports[`plan, status, merge and home render the same frames > home 80x24 1`] = 
 
 
  ──────────────────────────────────────────────────────────────────────────────
- > Enter a goal, or type / for commands…
+ > Message your agent or type / for commands…         ctrl+o expand tool output
  ──────────────────────────────────────────────────────────────────────────────
  ‖ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
 `;
 
 exports[`plan, status, merge and home render the same frames > home 120x36 1`] = `
 "
-  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo                  [ Swarm: Idle ]  [ Git Worktrees ]
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo        [ Chat: Claude Code ]  [ Current workspace ]
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   Welcome to NEXUS CLI — Local Multi-Agent Swarm Orchestrator
@@ -42,7 +42,7 @@ exports[`plan, status, merge and home render the same frames > home 120x36 1`] =
 
   Current repository: /repo (main)
 
-  Type / to browse available slash commands or enter a natural language goal.
+  Send a message to chat or edit files. Use /goal for parallel work.
 
   Last swarm r1  ·  READY  ·  ログイン画面を作る 🔐  /status
 
@@ -61,14 +61,14 @@ exports[`plan, status, merge and home render the same frames > home 120x36 1`] =
 
 
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  > Enter a goal, or type / for commands…
+  > Message your agent or type / for commands…                                               ctrl+o expand tool output
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ‖ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
 `;
 
 exports[`plan, status, merge and home render the same frames > home 160x48 1`] = `
 "
-  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo                                        [ Swarm: Idle ]  [ Isolation: Git Worktrees Active ]
+  NEXUS CLI v1.0  ·  Multi-Agent Orchestrator  ·  Workspace: /repo                                                [ Chat: Claude Code ]  [ Current workspace ]
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   Welcome to NEXUS CLI — Local Multi-Agent Swarm Orchestrator
@@ -81,7 +81,7 @@ exports[`plan, status, merge and home render the same frames > home 160x48 1`] =
 
   Current repository: /repo (main)
 
-  Type / to browse available slash commands or enter a natural language goal.
+  Send a message to chat or edit files. Use /goal for parallel work.
 
   Last swarm r1  ·  READY  ·  ログイン画面を作る 🔐  /status
 
@@ -112,7 +112,7 @@ exports[`plan, status, merge and home render the same frames > home 160x48 1`] =
 
 
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  > Enter a goal, or type / for commands…
+  > Message your agent or type / for commands…                                                                                       ctrl+o expand tool output
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ‖ plan mode (shift+tab)  ·  0 Agents  ·  0 Worktrees  ·  Memory: 40MB"
 `;

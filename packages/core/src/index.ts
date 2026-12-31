@@ -8,7 +8,7 @@ export * from "./engine.ts";
 export * from "./rpc.ts";
 export { readLog } from "./log.ts";
 export { openRepo, inspectRepo, listWorktrees, previewDiff, git } from "./git.ts";
-export { askAside, checkChange, pickReviewer, type CheckKind } from "./ask.ts";
+export { chatTurn, askAside, checkChange, pickReviewer, type CheckKind } from "./ask.ts";
 export * from "./history.ts";
 export { checkHealth } from "./doctor.ts";
 export { exportRun, htmlReport, markdownReport } from "./export.ts";

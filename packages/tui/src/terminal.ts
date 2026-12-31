@@ -2,8 +2,8 @@ import { emitKeypressEvents, type Key } from "node:readline";
 import { PassThrough } from "node:stream";
 import type { Frame } from "./cells.ts";
 
-export const enterScreen = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[2J\x1b[H";
-export const leaveScreen = "\x1b[0m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
+export const enterScreen = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H";
+export const leaveScreen = "\x1b[0m\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
 const move = (row: number, column: number) => `\x1b[${row + 1};${column + 1}H`;
 
 export function differential(frame: Frame, previous?: Frame, sync = true) {
@@ -19,7 +19,50 @@ export function differential(frame: Frame, previous?: Frame, sync = true) {
   return sync ? "\x1b[?2026h" + body + "\x1b[?2026l" : body;
 }
 
-export interface Press extends Key { text?: string; paste?: boolean }
+export interface Press extends Key { text?: string; paste?: boolean; wheel?: number }
+
+/** Separate SGR and legacy mouse packets before readline treats them as keyboard shortcuts. */
+export function mouseInput(write: (bytes: Buffer) => void, wheel: (delta: number) => void) {
+  let held = "", pasting = false;
+  let timeout: NodeJS.Timeout | undefined;
+  function reset() { clearTimeout(timeout); held = ""; pasting = false; }
+  function feed(bytes: Buffer) {
+    clearTimeout(timeout);
+    // A one-to-one byte mapping keeps split UTF-8 characters intact for readline.
+    const data = held + bytes.toString("latin1");
+    held = "";
+    let pos = 0;
+    for (;;) {
+      const esc = data.indexOf("\x1b", pos);
+      if (esc < 0) { if (data.length > pos) write(Buffer.from(data.slice(pos), "latin1")); return; }
+      if (esc > pos) write(Buffer.from(data.slice(pos, esc), "latin1"));
+      const s = data.slice(esc);
+      const bracket = pasting ? "\x1b[201~" : "\x1b[200~";
+      if (s.startsWith(bracket)) {
+        pasting = !pasting;
+        write(Buffer.from(bracket));
+        pos = esc + bracket.length;
+        continue;
+      }
+      const sgr = !pasting && /^\x1b\[<(\d+);\d+;\d+([Mm])/.exec(s);
+      const legacy = !pasting && s.startsWith("\x1b[M") && s.length >= 6;
+      if (sgr || legacy) {
+        const button = (sgr ? Number(sgr[1]) : s.charCodeAt(3) - 32) & ~28;
+        if ((!sgr || sgr[2] === "M") && (button === 64 || button === 65)) wheel(button === 64 ? -3 : 3);
+        pos = esc + (sgr ? sgr[0].length : 6);
+        continue;
+      }
+      if (bracket.startsWith(s) || (!pasting && (s.length < 6 && s.startsWith("\x1b[M") || /^\x1b\[<[\d;]{0,24}$/.test(s)))) {
+        held = s;
+        timeout = setTimeout(() => { const pending = held; held = ""; write(Buffer.from(pending, "latin1")); }, 40);
+        return;
+      }
+      write(Buffer.from([27]));
+      pos = esc + 1;
+    }
+  }
+  return { feed, reset };
+}
 
 export function terminal(draw: (width: number, height: number) => Frame, press: (key: Press) => void,
   stop: (cause?: Error) => void) {
@@ -72,7 +115,8 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
       } else if (!suspended && !disposed) press({ ...key, text });
     } catch (error) { stop(error as Error); }
   });
-  const data = (chunk: Buffer) => { decoder.write(chunk); };
+  const mouse = mouseInput((bytes) => decoder.write(bytes), (wheel) => press({ wheel }));
+  const data = (chunk: Buffer) => { try { mouse.feed(chunk); } catch (error) { stop(error as Error); } };
   const terminate = () => stop();
   const interrupt = () => press({ name: "c", ctrl: true });
   const suspend = () => {
@@ -81,6 +125,7 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
     clearTimeout(timer);
     timer = undefined;
     input.off("data", data);
+    mouse.reset();
     input.pause();
     if (input.isTTY) input.setRawMode(!!wasRaw);
     if (output.writable) output.write(leaveScreen);

@@ -78,7 +78,7 @@ export async function openRepo(cwd: string) {
   if (!branch) throw new Error("HEAD is detached; check out a branch first");
   ensureWorktreeDirectory(root);
   await exclude(root, "/.worktrees/");
-  if (await git(root, "status", "--porcelain")) throw new Error("working tree has uncommitted changes");
+  if (await git(root, "status", "--porcelain")) throw new Error("working tree has uncommitted changes. Commit or stash before /goal, or use /chat to work directly here.");
   return { root, branch, head };
 }
 

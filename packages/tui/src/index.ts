@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { discoverAgents, discoverMcp, discoverPlugins, discoverSkills, hostInfo, listModels, probeLlama } from "@nexus/adapters";
 import {
-  askAside, checkPlan, exportRun, git, isQuarantined, planGoal, previewDiff, pruneMissing, readLog, reconcile,
+  chatTurn, askAside, checkPlan, exportRun, git, isQuarantined, planGoal, previewDiff, pruneMissing, readLog, reconcile,
   who, type EngineAction, type EngineEvent, type EnginePort, type EngineSnapshot,
 } from "@nexus/core";
 import { CliName, type Config, type Mode, type PermissionAnswer, type Plan } from "@nexus/protocol";
@@ -46,6 +47,7 @@ export async function runTui(options: TuiOptions) {
   const folder = join(dataDir, "logs");
   let planner: AbortController | undefined;
   let asking: AbortController | undefined;
+  let chatting: AbortController | undefined;
   let closed = false, failure: Error | undefined, lastInterrupt = 0, diffBusy = false;
   let scan = 0, preview = 0;
   // A modal that opens mid-sentence must not read the sentence as approval.
@@ -273,7 +275,7 @@ export async function runTui(options: TuiOptions) {
     ui.choice = 0;
   }
   async function plan(text: string, revise?: { plan: Plan; feedback: string[] }) {
-    if (ui.engine.busy || ui.planning) throw new Error("Wait for the running swarm or interrupt it with Ctrl+C");
+    if (chatting || ui.engine.busy || ui.planning) throw new Error("Wait for the current work or interrupt it with Ctrl+C");
     if (!text) { ui.prompt.set("/goal "); return; }
     open("home");
     ui.feedback = revise?.feedback ?? [];
@@ -341,6 +343,10 @@ export async function runTui(options: TuiOptions) {
     ui, root, store, task, open, keep, setPlan, openRun,
     engine: { send }, lend: (run) => term.lend(run), refresh: refreshUsage,
     forgetPlan: () => {
+      chatting?.abort();
+      ui.chat = [];
+      ui.chatId = undefined;
+      history.length = historyIndex = 0;
       planner?.abort();
       asking?.abort();
       ui.plan = ui.routing = ui.aside = undefined;
@@ -349,6 +355,61 @@ export async function runTui(options: TuiOptions) {
     },
   });
 
+  async function chat(text: string) {
+    if (chatting || ui.engine.busy || ui.planning) { ui.prompt.set(text); throw new Error("Wait for the current work or use /btw for a side question"); }
+    const controller = new AbortController();
+    const prior = ui.chat.filter((m) => !m.failed).slice(-12).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-24000);
+    const turn: Workspace["chat"][number] = { question: text, agent: who(ui.config.planner), reply: "", pending: true };
+    const id = ui.chatId ??= randomUUID();
+    const seq = store.saveTurn(root, id, turn);
+    chatting = controller;
+    ui.chat.push(turn);
+    const parts = turn.parts = [] as NonNullable<typeof turn.parts>;
+    const positions = new Map<string, number>();
+    open("home");
+    try {
+      const reply = await chatTurn(text, prior, root, structuredClone(ui.config), store, controller.signal,
+        (chunk) => {
+          turn.reply += chunk;
+          if (typeof parts.at(-1) === "string") parts[parts.length - 1] += chunk;
+          else parts.push(chunk);
+          term.request();
+        }, {
+          tool(call) {
+            const i = positions.get(call.id) ?? parts.length;
+            positions.set(call.id, i);
+            parts[i] = call;
+            term.request();
+          },
+          switched: (from, to) => {
+            turn.agent = to;
+            parts.length = 0;
+            positions.clear();
+            turn.reply = "";
+            ui.notice = "Limit · " + from + " → " + to;
+            term.request();
+          },
+        });
+      if (reply && !turn.reply.trim().endsWith(reply)) parts.push(reply);
+      turn.reply = reply || turn.reply || "Agent finished without a text reply.";
+    } catch (error) {
+      turn.failed = true;
+      turn.reply = controller.signal.aborted ? "Stopped." : redact((error as Error).message);
+      parts.push(turn.reply);
+    } finally {
+      for (const part of parts) {
+        if (typeof part !== "string" && part.status === "running") {
+          part.status = turn.failed ? "failed" : "completed";
+          part.summary = undefined;
+        }
+      }
+      turn.pending = false;
+      chatting = undefined;
+      store.saveTurn(root, id, turn, seq);
+      refreshUsage();
+    }
+  }
+
   function command(text: string) {
     text = text.trim();
     if (!text) return;
@@ -356,11 +417,16 @@ export async function runTui(options: TuiOptions) {
     if (!/^\/(?:login|logout)(?:\s|$)/i.test(text)) history.push(text);
     historyIndex = history.length;
     clearInput();
-    if (!text.startsWith("/")) return task(plan(text));
+    if (!text.startsWith("/")) return task(chat(text));
     const [verb] = text.split(/\s+/);
     const arg = text.slice(verb.length).trim();
     switch (verb.toLowerCase()) {
       case "/goal": task(plan(arg)); break;
+      case "/chat": open("home"); if (arg) task(chat(arg)); break;
+      case "/resume":
+        if (chatting) throw new Error("Wait for the current reply or press Ctrl+C first");
+        extra.command("/resume", arg);
+        break;
       case "/plan": setMode("plan"); if (arg) task(plan(arg)); break;
       case "/settings": open(arg === "limits" ? "limits" : "roles"); break;
       case "/agents": open("agents"); break;
@@ -526,16 +592,27 @@ export async function runTui(options: TuiOptions) {
   }
 
   function keypress(key: Press) {
+    if (key.wheel) {
+      if (ui.dialog) return;
+      if (ui.engine.pending.length) ui.permScroll = Math.max(0, ui.permScroll + key.wheel);
+      else if (ui.screen === "home" && ui.chat.length) ui.scroll = Math.max(0, ui.scroll - key.wheel);
+      else if (ui.screen === "logs" && !ui.diffOnly) ui.scroll = Math.max(0, ui.scroll - key.wheel);
+      else if (["page", "help", "agents", "merge"].includes(ui.screen) || ui.diffOnly)
+        ui.scroll = Math.max(0, ui.scroll + key.wheel);
+      return;
+    }
     ui.error = ui.notice = "";
     if (key.ctrl && key.name === "c") {
       if (Date.now() - lastInterrupt < 1500) return close();
       lastInterrupt = Date.now();
-      if (planner) planner.abort();
+      if (chatting) chatting.abort();
+      else if (planner) planner.abort();
       else if (ui.engine.busy) send({ type: "cancel" });
       else { clearInput(); ui.dialog = undefined; }
       ui.notice = "Press Ctrl+C again to exit";
       return;
     }
+    if (key.ctrl && key.name === "o") { ui.showToolOutput = !ui.showToolOutput; return; }
     if (key.ctrl && key.name === "d" && !ui.prompt.value) return close();
     const delta = key.name === "up" ? -1 : key.name === "down" ? 1 : key.name === "pageup" ? -8 : key.name === "pagedown" ? 8 : 0;
     const armed = deliberate(quietSince, Date.now());
@@ -617,6 +694,10 @@ export async function runTui(options: TuiOptions) {
       } else edit(ui.prompt, key);
       return;
     }
+    if (ui.screen === "home" && ui.chat.length && ["pageup", "pagedown"].includes(key.name ?? "")) {
+      ui.scroll = Math.max(0, ui.scroll - delta);
+      return;
+    }
     if (ui.prompt.value || ui.screen === "home" || key.text === "/" || key.paste) return promptKey(key);
     switch (ui.screen) {
       case "models":
@@ -695,7 +776,7 @@ export async function runTui(options: TuiOptions) {
   const off = engine.subscribe(receive);
   let last = Date.now(), usage = process.cpuUsage(), lastDiff = 0;
   const interval = setInterval(() => {
-    const animating = ui.engine.busy || ui.planning || extra.working()
+    const animating = chatting || ui.engine.busy || ui.planning || extra.working()
       || ui.screen === "btw" && ui.aside && ui.aside.answer === undefined && !ui.aside.error;
     if (!animating && (!(ui.screen === "usage" || ui.screen === "memory") || Date.now() - last < 1000)) return;
     ui.now = Date.now();
@@ -727,6 +808,7 @@ export async function runTui(options: TuiOptions) {
   } finally {
     clearInterval(interval);
     term.dispose();
+    chatting?.abort();
     off();
     planner?.abort();
     asking?.abort();

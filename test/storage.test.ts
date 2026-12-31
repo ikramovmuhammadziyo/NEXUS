@@ -15,6 +15,48 @@ const dir = () => {
 };
 afterEach(() => { for (const path of dirs.splice(0)) rmSync(path, { recursive: true, force: true }); });
 
+test("old chat handoffs migrate only once and stay visibly partial", () => {
+  const path = join(dir(), "legacy.db");
+  const first = new Store(path);
+  first.addMemory("manual", "chat", "codex", "Hello → Salom", "/a");
+  first.addMemory("manual", "chat", "claude", "Other → Isolated", "/b");
+  const version = Number(first.db.prepare("PRAGMA user_version").get()!.user_version);
+  first.db.exec(`DROP TABLE turns; DROP TABLE chats; PRAGMA user_version=${version - 1}`);
+  first.close();
+  const migrated = new Store(path);
+  const [session] = migrated.chats("/a");
+  expect(session.goal).toContain("partial history");
+  expect(migrated.transcript("/a", session.runId)).toEqual([
+    expect.objectContaining({ question: "Hello", reply: "Salom", agent: "codex" }),
+  ]);
+  migrated.close();
+  const reopened = new Store(path);
+  expect(reopened.chats("/a")).toEqual([session]);
+  reopened.close();
+});
+
+test("chat transcripts survive restart and stay scoped to their project", () => {
+  const path = join(dir(), "chat.db");
+  const first = new Store(path);
+  const turn = { question: "hi", agent: "codex", reply: "", pending: true };
+  const seq = first.saveTurn("/a", "one", turn);
+  first.saveTurn("/a", "one", { ...turn, reply: "Salom 界\n" + "x".repeat(1200), pending: false }, seq);
+  first.saveTurn("/a", "two", turn);
+  first.close();
+  const next = new Store(path);
+  expect(next.chats("/b")).toEqual([]);
+  expect(next.transcript("/b", "one")).toEqual([]);
+  expect(next.transcript("/a", "one")[0].reply).toBe("Salom 界\n" + "x".repeat(1200));
+  expect(next.transcript("/a", "two")[0].failed).toBe(true);
+  next.editChat("/a", "one", "rename", "Project");
+  next.editChat("/a", "one", "archive");
+  expect(next.chats("/a")).toHaveLength(1);
+  expect(next.chats("/a", true)[1].name).toBe("Project");
+  next.editChat("/a", "one", "delete");
+  expect(next.transcript("/a", "one")).toEqual([]);
+  next.close();
+});
+
 test("an existing SQLite ledger migrates once, follows its repository and survives restart", () => {
   const db = join(dir(), "nexus.db");
   const old = new DatabaseSync(db);

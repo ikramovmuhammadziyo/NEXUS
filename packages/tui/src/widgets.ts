@@ -90,7 +90,7 @@ export function logText(e: AgentEvent) {
     case "init": return "Session started" + (e.sessionId ? " · " + e.sessionId : "");
     case "thinking": return "Thinking…";
     case "text": return e.text;
-    case "tool": return "Tool call · " + e.name;
+    case "tool": return e.call ? e.call.kind + " · " + e.call.title + (e.call.summary ? " · " + e.call.summary : "") : "Tool call · " + e.name;
     case "plan": {
       if (!e.replace) return "Plan · " + e.steps.map((s) => (s.title ?? "step " + s.id) + " → " + s.status.replace("_", " ")).join(", ");
       const p = planProgress([e]);

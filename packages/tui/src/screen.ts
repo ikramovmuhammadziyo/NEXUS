@@ -26,7 +26,7 @@ function header(ui: Workspace, w: number) {
     setup ? "System Scan" : fg("muted", "Workspace: ") + shortPath(ui.root)].join(dot);
   const planner = (ui.screen === "plan" ? ui.routing : ["status", "logs", "merge"].includes(ui.screen) ? run?.config : undefined)?.planner ?? ui.config.planner;
   const mode = setup ? "Auto-Discovery Mode" : settings ? (ui.screen === "limits" ? "Concurrency & Isolation" : "Role & Agent Mapping") :
-    ui.screen === "home" ? "Swarm: " + (ui.engine.busy ? "Active" : "Idle") :
+    ui.screen === "home" ? "Chat: " + clean(planner.model ?? labels[planner.cli]) :
     ui.screen === "agents" ? "/agents Status & Local Models" : ui.screen === "models" ? "/model" :
     ["mcp", "skills", "plugins", "btw"].includes(ui.screen) ? "/" + ui.screen : ui.screen === "accounts" ? "/login" : ui.screen === "runs" ? "/resume" :
     ui.screen === "page" ? ui.page?.title.split(" ")[0] ?? "" : ui.screen === "logs" ? "Live Stream: /logs " + (run?.tasks[ui.worker]?.id ?? "—") :
@@ -34,7 +34,8 @@ function header(ui: Workspace, w: number) {
     "Planner: " + (planner.model ?? labels[planner.cli]);
   const right = fg("teal", "[ " + clean(mode) + " ]");
   const extra = setup ? fg("amber", ui.config.enabledAgents ? "[ Reviewing agents ]" : "[ No config found → Initializing ]") :
-    settings ? "" : fg("green", "[ Isolation: Git Worktrees" + (ui.engine.busy ? " (" + ui.worktrees + ")" : " Active") + " ]");
+    settings ? "" : ui.screen === "home" ? fg("green", "[ Current workspace ]") :
+      fg("green", "[ Isolation: Git Worktrees" + (ui.engine.busy ? " (" + ui.worktrees + ")" : " Active") + " ]");
   const branch = !setup && w > 170 && ui.branch ? fg("muted", "[ Branch: " + clean(ui.branch) + " ]  ") : "";
   const all = right + (extra ? "  " + branch + extra : "");
   const short = !setup && !settings ? right + fg("green", "  [ Git Worktrees ]") : right;
@@ -104,7 +105,7 @@ function stats(ui: Workspace, w: number) {
   }
   const pills = shown("usage") ? usagePill(ui, Math.floor(w * .52)) : "";
   const right = pills ? (w > 139 ? fg("muted", "Usage: ") : "") + pills : "";
-  const mode = modeTag(ui.mode);
+  const mode = ui.screen === "home" && ui.chat.length ? fg("teal", "Chat · PgUp/PgDn history") : modeTag(ui.mode);
   while (body.length > 1 && visibleWidth([mode, ...body].join(dot) + right) + 3 > w) body.pop();
   return sides(mode + dot + fg("muted", body.join("  ·  ")), right, w);
 }
@@ -197,8 +198,11 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   const error = ui.error || ui.engine.error;
   const line = error ? fg("red", "! " + clean(error)) : ui.notice ? fg("teal", clean(ui.notice)) : "";
   const placeholder = ui.screen === "plan" && ui.choice === 2 ? "Tell the planner what to change, then press Enter" : ui.planning ? "Planning with " + labels[ui.config.planner.cli] + "…   Ctrl+C to cancel" :
-    shell ? "Enter a goal, or type / for commands…" : "Type /goal, /status, /logs, /usage, or /merge…";
-  const editor = input(ui.prompt, w, placeholder);
+    shell ? "Message your agent or type / for commands…" : "Type /goal, /status, /logs, /usage, or /merge…";
+  const hint = "ctrl+o " + (ui.showToolOutput ? "collapse" : "expand") + " tool output";
+  const showHint = shell && !ui.prompt.value && w >= visibleWidth(hint) + 18;
+  const editor = input(ui.prompt, showHint ? w - visibleWidth(hint) - 1 : w, placeholder);
+  if (showHint) editor[0] = sides(editor[0], fg("dim", hint), w);
   const footer = ui.engine.pending.length ? [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []),
     line || fg("amber", "Waiting for your decision" + (ui.engine.pending.length > 1 ? " · " + ui.engine.pending.length + " requests" : "")),
     fg("muted", "↑↓ Scroll request · Esc Deny · Ctrl+C Stop")] :

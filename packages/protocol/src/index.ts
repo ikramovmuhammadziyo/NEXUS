@@ -133,13 +133,30 @@ export type Config = z.infer<typeof Config>;
 
 export interface PlanStep { id: string; title?: string; status: "pending" | "in_progress" | "completed" | "deleted" }
 
+export interface ToolCall {
+  id: string;
+  kind: "Search" | "Read" | "Edit" | "Write" | "Delete" | "Bash" | "Tool";
+  status: "running" | "completed" | "failed";
+  title: string;
+  rawCommand?: string;
+  diff?: string;
+  lineCount?: number;
+  command?: string;
+  summary?: string;
+  output?: string;
+  exitCode?: number;
+  durationMs?: number;
+  diffStats?: { added: number; removed: number };
+  changes?: Array<{ path: string; kind: "add" | "update" | "delete"; added?: number; removed?: number; diff?: string }>;
+}
+
 export type AgentEvent =
   | { type: "init"; sessionId?: string }
   | { type: "stderr"; text: string }
   | { type: "tool_result"; name: string; text: string }
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "tool"; name: string }
+  | { type: "tool"; name: string; call?: ToolCall }
   | { type: "permission_request"; reqId: string; toolName: string; commandOrPath: string }
   /** The agent's own todo list. `replace` sends the whole list, otherwise only the changed steps. */
   | { type: "plan"; replace?: boolean; steps: PlanStep[] }

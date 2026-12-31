@@ -1,4 +1,5 @@
 import { labels } from "@nexus/adapters";
+import { renderTools } from "./tools-view.ts";
 import { CliName } from "@nexus/protocol";
 import { box, clean, fg, fit, pad, rule, sides, spaces, strong, visibleWidth, viewport, wrap } from "./cells.ts";
 import { agentIds, commands, enabled, shownRoles, type Workspace } from "./state.ts";
@@ -38,6 +39,16 @@ export function onboarding(ui: Workspace, w: number, h: number) {
 }
 
 export function home(ui: Workspace, w: number, h: number) {
+  if (ui.chat.length) {
+    const lines = ui.chat.flatMap((turn) => [
+      "", ...wrap(clean(turn.question), w - 4).map((line, i) => fg("teal", (i ? "  " : "› ") + line)),
+      "", strong("◆ " + clean(turn.agent)) + (turn.pending ? fg("muted", "   " + "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10] + " Working…  Ctrl+C to stop") : ""),
+      ...renderTools(turn.parts?.length ? turn.parts : [turn.reply], w, !!ui.showToolOutput, ui.now, turn.failed),
+    ]);
+    ui.scroll = Math.min(ui.scroll, Math.max(0, lines.length - h));
+    const end = lines.length - ui.scroll;
+    return lines.slice(Math.max(0, end - h), end);
+  }
   const list = ui.agents.filter((a) => enabled(ui.config, a.cli) && (a.path || shownRoles(ui.config, a.cli).length));
   const spacious = h >= 23;
   const rows = list.map((a) => {
@@ -55,7 +66,7 @@ export function home(ui: Workspace, w: number, h: number) {
     heading("Connected Agents:"), ...spacing, ...rows,
     ...(!rows.length ? [fg("muted", ui.scanning ? "  Scanning PATH…" : "  No active CLI agents. Open /agents to rescan.")] : []),
     "", "Current repository: " + (ui.remote ? clean(ui.remote) : shortPath(ui.root)) + fg("muted", " (" + (ui.branch || "no branch") + ")"),
-    ...spacing, "Type " + fg("teal", "/") + " to browse available slash commands or enter a natural language goal.",
+    ...spacing, "Send a message to chat or edit files. Use " + fg("teal", "/goal") + " for parallel work.",
     ...(run ? ["", fg("muted", "Last swarm " + run.runId) + dot + fg(run.status === "FAILED" ? "red" : "teal", run.status) + dot +
       clean(run.goal) + "  /status"] : []),
     ...ui.warnings.slice(0, 2).map((s) => fg("amber", "! " + clean(s))),

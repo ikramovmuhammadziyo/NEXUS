@@ -58,7 +58,23 @@ CREATE TABLE IF NOT EXISTS quota (
 );
 `,
 // An operator may accept a diff that left its task's paths (spec 4.1).
-"ALTER TABLE tasks ADD COLUMN approved INTEGER;"];
+"ALTER TABLE tasks ADD COLUMN approved INTEGER;",
+`CREATE TABLE chats (
+  id TEXT PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, name TEXT, archived INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL
+);
+CREATE INDEX chat_root ON chats(root,updated);
+CREATE TABLE turns (
+  seq INTEGER PRIMARY KEY, chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, body TEXT NOT NULL
+);
+CREATE INDEX chat_turn ON turns(chat,seq);
+-- Earlier clients kept only short handoffs. Preserve them in one clearly labelled thread per repository.
+INSERT INTO chats(id,root,title,updated)
+  SELECT lower(hex(randomblob(16))),repo_root,'Recovered chat excerpts · partial history',MAX(ts_ms)
+  FROM memory WHERE repo_root IS NOT NULL AND run_id='manual' AND task_id='chat' GROUP BY repo_root;
+INSERT INTO turns(chat,body)
+  SELECT c.id,json_object('question',CASE WHEN instr(m.content,' → ') THEN substr(m.content,1,instr(m.content,' → ')-1) ELSE 'Earlier note' END,
+    'agent',m.author,'reply',CASE WHEN instr(m.content,' → ') THEN substr(m.content,instr(m.content,' → ')+3) ELSE m.content END,'pending',0)
+  FROM memory m JOIN chats c ON c.root=m.repo_root WHERE m.run_id='manual' AND m.task_id='chat' ORDER BY m.id;`];
 
 export function migrate(db: DatabaseSync) {
   db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");

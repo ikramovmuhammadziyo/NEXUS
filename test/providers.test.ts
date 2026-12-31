@@ -28,7 +28,7 @@ test("Kimi 2.x assistant and tool messages end with the session hint", () => {
     { role: "assistant", content: "Done" },
     { role: "meta", type: "session.resume_hint", session_id: "session_test" },
   ];
-  expect(stream.flatMap(kimi.parse).map((e) => e.type)).toEqual(["init", "text", "tool", "tool_result", "text", "done"]);
+  expect(stream.flatMap(kimi.parse).map((e) => e.type)).toEqual(["init", "text", "tool", "tool", "text", "done"]);
   expect(acpCommand("kimi")).toEqual({ cmd: "kimi", args: ["acp"] });
   expect(childEnv("kimi", { GEMINI_API_KEY: "secret", KIMI_X: "x" })).toEqual({ KIMI_X: "x" });
 });

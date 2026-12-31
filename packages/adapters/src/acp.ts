@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { toolCall, toolTracker } from "./tools.ts";
 import { Readable, Writable } from "node:stream";
 import {
   client,
@@ -48,7 +49,7 @@ interface PromptUsage {
   cachedWriteTokens?: number;
 }
 
-const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit|hit your [\w ]{0,20}limit|(session|weekly|spend) limit/i;
+const RATE_LIMIT = /\b429\b|rate.?limit|quota|usage limit|hit your [\w -]{0,30}limit|(session|weekly|spend) limit/i;
 /** Spec §4: read/search/think never need an operator. */
 const SAFE_KINDS = new Set(["read", "search", "think"]);
 /** Grace between session/cancel and the hard kill of a stuck agent. */
@@ -96,7 +97,12 @@ function eventsFor(update: SessionUpdate): AgentEvent[] {
     case "agent_thought_chunk":
       return update.content.type === "text" ? [{ type: "thinking", text: "" }] : [];
     case "tool_call":
-      return [{ type: "tool", name: update.name ?? update.title }];
+    case "tool_call_update": {
+      const name = update.name ?? update.title ?? "Tool";
+      const call = toolCall(update.toolCallId, name, { ...update, output: update.content?.map((p: any) => p.content?.text ?? p.diff ?? "").join("\n") ?? update.rawOutput },
+        update.status === "completed" ? "completed" : "running");
+      return [{ type: "tool", name, call }];
+    }
     case "plan": // ACP: the agent always sends the whole list
       return [{ type: "plan", replace: true, steps: update.entries.map((e, i) => ({ id: String(i), title: e.content, status: e.status })) }];
     default:
@@ -113,6 +119,7 @@ export async function runAcpAgent(request: AcpRequest): Promise<AcpResult> {
   const program = resolveSpawn(cmd, args);
   const env = agentEnv(request.role.cli, request);
   const safe = protectOutput(request.role.cli, env, runMcp(request.role.cli, request));
+  const track = toolTracker();
   const child = spawn(program.cmd, program.args, {
     cwd: request.cwd,
     env,
@@ -249,6 +256,7 @@ export async function runAcpAgent(request: AcpRequest): Promise<AcpResult> {
           const raw = update.sessionUpdate === "agent_thought_chunk" ? JSON.stringify({ sessionUpdate: update.sessionUpdate }) : safe.json(update);
           for (const event of eventsFor(update.sessionUpdate === "agent_thought_chunk" ? update : JSON.parse(raw))) {
             if (event.type === "text") streamed = (streamed + event.text).slice(-2_000_000);
+            if (event.type === "tool" && event.call) event.call = track(event.call);
             request.onEvent?.(event, raw);
           }
         }

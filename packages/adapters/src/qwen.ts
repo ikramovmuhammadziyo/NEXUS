@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@nexus/protocol";
 import type { AgentAdapter } from "./index.ts";
+import { toolCall } from "./tools.ts";
 import { mcpConfigFile } from "./mcp.ts";
 import { runMcp } from "./proc.ts";
 
@@ -33,14 +34,17 @@ export const qwen: AgentAdapter = {
         block.type === "text" ? [{ type: "text", text: block.text }]
           : block.type === "tool_use" && block.name === "todo_write" ? [{ type: "plan", replace: true,
             steps: (block.input?.todos ?? []).map((t: any, i: number) => ({ id: String(t.id ?? i), title: t.content, status: t.status })) }]
-          : block.type === "tool_use" && block.name !== "structured_output" ? [{ type: "tool", name: block.name }]
+          : block.type === "tool_use" && block.name !== "structured_output" ? [{ type: "tool", name: block.name, call: toolCall(block.id, block.name, block, "running") }]
           : []); // structured_output is qwen's synthetic schema tool, not a real action
       // Defensive: truncation normally surfaces as a failed result (issue #15328 lineage).
       if (/max_tokens|length/i.test(m.message?.stop_reason ?? ""))
         events.push(failure("output truncated (max tokens)"));
       return events;
     }
-    if (m.type !== "result") return []; // system/init, system/retry, stream_event, user/tool_result
+    if (m.type === "user" && Array.isArray(m.message?.content))
+      return m.message.content.filter((b: any) => b.type === "tool_result" && b.content !== "Structured output accepted.").map((b: any) =>
+        ({ type: "tool", name: "Tool", call: toolCall(b.tool_use_id, "Tool", b, "completed") }));
+    if (m.type !== "result") return [];
     const usage: AgentEvent = {
       type: "usage",
       inputTokens: m.usage?.input_tokens ?? 0,

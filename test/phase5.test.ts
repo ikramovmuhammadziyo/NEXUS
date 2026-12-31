@@ -8,7 +8,7 @@ import {
   agentEnv, claude, codex, codexMcp, codexServers, discoverPlugins, discoverSkills, hasSkill, jsonServers, lendSkills, mcpFor, opencode,
   opencodeServers, qwen, skillHeader, type AgentAdapter, type McpServer,
 } from "@nexus/adapters";
-import { askAside, exportRun, planGoal, runPlan, standIns, type EngineAction, type EnginePort } from "@nexus/core";
+import { chatTurn, askAside, exportRun, planGoal, runPlan, standIns, type EngineAction, type EnginePort } from "@nexus/core";
 import { Config, type CliName, type Plan } from "@nexus/protocol";
 import { Store } from "@nexus/storage";
 import { runTui } from "@nexus/tui";
@@ -42,6 +42,31 @@ const agent = (cli: CliName, script: (prompt: string) => string, seen: string[] 
     : m.ok ? [{ type: "done", text: m.text }] : [],
 });
 const limited = (cli: CliName) => agent(cli, () => `echo '{"limit":true}'`);
+
+test("chat transfers Claude's 5-hour error to the largest live quota, keeping the conversation", async () => {
+  const config = Config.parse({ enabledAgents: ["claude", "codex", "opencode"], switchAccounts: false,
+    roles: { backend: { cli: "codex", model: "gpt-x" }, reviewer: { cli: "opencode" } } });
+  const prompts: string[] = [], switches: string[] = [];
+  const error = "You've hit your 5-hour limit · resets 10:10pm (Asia/Tashkent)";
+  const blocked = { ...claude, command: () => ({ cmd: "printf", args: ["%s\\n",
+    JSON.stringify({ type: "result", subtype: "success", is_error: true, result: error })] }) };
+  const extra = {
+    adapters: { claude: blocked, codex: agent("codex", () => `echo '{"ok":true,"text":"Salom!"}'`, prompts) },
+    ready: async (): Promise<CliName[]> => ["claude", "opencode", "codex"],
+    probe: { signedIn: async () => true, limits: async (cli: CliName) => [{ window: "5h",
+      utilization: cli === "claude" ? 1 : cli === "codex" ? .1 : .8, resetsAt: Date.now() + 60000 }] },
+    switched: (from: string, to: string) => switches.push(from + " → " + to),
+  };
+  const turn = () => chatTurn("hi", "Earlier reply", repo, config, store, new AbortController().signal, () => {}, extra);
+  expect(await turn()).toBe("Salom!");
+  expect(switches).toEqual(["claude → codex (gpt-x)"]);
+  expect(prompts[0]).toContain("Earlier reply");
+  expect(prompts[0]).toContain("User:\nhi");
+  expect(store.spentSeats()).toContain("claude");
+  expect(store.recentMemory(1, repo)[0].author).toBe("codex");
+  expect(await turn()).toBe("Salom!");
+  expect(prompts).toHaveLength(2);
+});
 const writes = (cli: CliName, seen?: string[]) => agent(cli, () => `mkdir -p a && echo by-${cli} > a/f && echo '{"ok":true,"text":"a/f — done"}'`, seen);
 const plan: Plan = { tasks: [{ id: "a", title: "write a", role: "backend", prompt: "write", paths: ["a/**"], dependsOn: [] }] };
 const run = (config: Config, adapters: Partial<Record<CliName, AgentAdapter>>, ready: CliName[]) => runPlan({

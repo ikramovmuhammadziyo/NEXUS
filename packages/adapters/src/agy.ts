@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@nexus/protocol";
 import type { AgentAdapter } from "./index.ts";
+import { toolCall } from "./tools.ts";
 
 // https://antigravity.google/docs/cli/headless/ — result.usage is cumulative,
 // so billing the individual step_update records as well would count tokens twice.
@@ -24,8 +25,11 @@ export const agy: AgentAdapter = {
       if (step.step_type === "agent_response" && step.text_delta) return [{ type: "text", text: step.text_delta }];
       if (step.step_type !== "tool") return [];
       const name = step.tool_name ?? step.tool_info?.name ?? "tool";
-      if (step.state === "DONE") return [{ type: "tool_result", name, text: String(step.tool_info?.error?.message ?? step.tool_info?.output ?? "") }];
-      return [{ type: "tool", name }];
+      const info = step.tool_info ?? {};
+      const call = toolCall(step.id ?? step.step_id ?? info.id ?? name, name,
+        { ...info, output: info.error?.message ?? info.output, is_error: !!info.error || step.state === "FAILED" },
+        step.state === "DONE" ? "completed" : "running");
+      return [{ type: "tool", name, call }];
     }
     if (m.event !== "result") return [];
     const r = m.result ?? {};

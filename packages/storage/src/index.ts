@@ -31,6 +31,11 @@ export function memoryRoot(root: string) {
   } catch { return root; } // Non-Git or a submodule with a separate gitdir.
 }
 
+export interface ChatMessage {
+  question: string; agent: string; reply: string; pending: boolean; failed?: boolean;
+  parts?: (string | import("@nexus/protocol").ToolCall)[];
+}
+
 export class Store {
   readonly db: DatabaseSync;
   readonly directory?: string;
@@ -52,6 +57,46 @@ export class Store {
   }
 
   close() { this.db.close(); }
+
+  chats(root: string, archived = false) {
+    return this.sql(`SELECT id runId,title goal,name,updated createdAt,archived FROM chats
+      WHERE root=? AND (archived=0 OR ?) ORDER BY updated DESC,rowid DESC`)
+      .all(this.scope(root), Number(archived)).map((r) => ({
+        runId: String(r.runId), goal: String(r.goal), name: r.name ? String(r.name) : undefined,
+        createdAt: Number(r.createdAt), archived: !!r.archived, status: "CHAT" as const,
+      }));
+  }
+
+  transcript(root: string, id: string): ChatMessage[] {
+    return this.sql("SELECT body FROM turns JOIN chats ON chats.id=turns.chat WHERE root=? AND chat=? ORDER BY seq")
+      .all(this.scope(root), id).map((r) => {
+        const turn = JSON.parse(String(r.body)) as ChatMessage;
+        if (turn.pending) return { ...turn, pending: false, failed: true, reply: "Interrupted before the answer was saved." };
+        return turn;
+      });
+  }
+
+  saveTurn(root: string, id: string, turn: ChatMessage, seq?: number) {
+    const scope = this.scope(root);
+    const body = JSON.stringify(turn, (_, value) => typeof value === "string" ? redact(value) : value);
+    return this.transaction(() => {
+      if (seq === undefined) this.sql("INSERT OR IGNORE INTO chats(id,root,title,updated) VALUES (?,?,?,?)")
+        .run(id, scope, redact(turn.question).slice(0, 160), Date.now());
+      if (!this.sql("UPDATE chats SET updated=? WHERE root=? AND id=?").run(Date.now(), scope, id).changes)
+        throw new Error("Chat unavailable for this project");
+      if (seq === undefined) return Number(this.sql("INSERT INTO turns(chat,body) VALUES (?,?)").run(id, body).lastInsertRowid);
+      this.sql("UPDATE turns SET body=? WHERE chat=? AND seq=?").run(body, id, seq);
+      return seq;
+    });
+  }
+
+  editChat(root: string, id: string, action: "delete" | "archive" | "rename", value?: string) {
+    const where = " WHERE root=? AND id=?";
+    const scope = this.scope(root);
+    if (action === "delete") this.sql("DELETE FROM chats" + where).run(scope, id);
+    else if (action === "archive") this.sql("UPDATE chats SET archived=1-archived" + where).run(scope, id);
+    else this.sql("UPDATE chats SET name=?" + where).run(redact(value ?? "").trim() || null, scope, id);
+  }
 
   private sql(query: string) {
     if (!this.statements.has(query)) this.statements.set(query, this.db.prepare(query));

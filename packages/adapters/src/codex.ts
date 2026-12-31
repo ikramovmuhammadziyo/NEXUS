@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent } from "@nexus/protocol";
 import type { AgentAdapter } from "./index.ts";
+import { toolCall } from "./tools.ts";
 import { codexMcp } from "./mcp.ts";
 import { runMcp } from "./proc.ts";
 
@@ -47,11 +48,16 @@ export const codex: AgentAdapter = {
     if (m.item?.type === "todo_list" && /^item\.(started|updated|completed)$/.test(m.type))
       return [{ type: "plan", replace: true, steps: (m.item.items ?? []).map((t: any, i: number) =>
         ({ id: String(i), title: t.text, status: t.completed ? "completed" : "pending" })) }];
+    if (/^item\.(started|updated|completed)$/.test(m.type) && m.item &&
+      ["command_execution", "file_change", "mcp_tool_call"].includes(m.item.type)) {
+      const item = m.item;
+      const call = toolCall(String(item.id ?? ""), item.tool ?? "Tool", item,
+        m.type === "item.completed" || item.status === "completed" ? "completed" : "running");
+      return [{ type: "tool", name: call.kind, call }];
+    }
     if (m.type === "item.completed") {
       const item = m.item ?? {};
       if (item.type === "agent_message") return [{ type: "text", text: item.text ?? "" }];
-      if (item.type === "command_execution" || item.type === "mcp_tool_call" || item.type === "file_change")
-        return [{ type: "tool", name: item.type }];
       return []; // item-level "error" is advisory (e.g. model-metadata fallback warning)
     }
     if (m.type === "error") return [failure(String(m.message ?? "codex error"))];

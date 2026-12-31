@@ -49,10 +49,11 @@ test("codex: a clean run streams text, then usage, then done", () => {
   expect(events[2]).toEqual({ type: "done" }); // text rebuilt from streamed chunks by runAgent
 });
 
-test("codex: item.started is ignored, command_execution reports as a tool", () => {
+test("codex: command start and completion share the same id", () => {
   const events = replay("tool");
-  expect(events.map((e) => e.type)).toEqual(["text", "tool", "text", "usage", "done"]);
-  expect(events[1]).toEqual({ type: "tool", name: "command_execution" });
+  expect(events.map((e) => e.type)).toEqual(["text", "tool", "tool", "text", "usage", "done"]);
+  expect(events[1]).toMatchObject({ type: "tool", call: { id: "item_1", status: "running", kind: "Bash" } });
+  expect(events[2]).toMatchObject({ type: "tool", call: { id: "item_1", status: "completed", output: "hi\n" } });
   expect(events.at(-1)).toEqual({ type: "done" });
 });
 

@@ -16,6 +16,7 @@ export const commands = [
   ["usage", "[agent|stats]", "View tokens, quotas and local budgets"],
   ["merge", "[run_id]", "Verify, review diffs and merge the run"],
   ["login", "[agent]", "Sign agents in or add an API key"],
+  ["chat", "[message]", "Continue the conversation in this workspace"],
   ["logout", "[agent]", "Sign an agent out"],
   ["model", "", "Choose which model each agent and role uses"],
   ["plan", "[goal]", "Plan first, then approve"],
@@ -25,7 +26,7 @@ export const commands = [
   ["security-review", "[run_id]", "Look for security faults"],
   ["verify", "[run_id]", "An agent builds and tests the change"],
   ["simplify", "[run_id]", "Plan a cleanup of a merged change"],
-  ["resume", "[run_id]", "Open a past run"],
+  ["resume", "[id]", "Continue a chat or open a past run"],
   ["rename", "[name]", "Name the current run"],
   ["archive", "[run_id]", "Hide a run from /resume"],
   ["delete", "[run_id]", "Remove a run and its worktrees"],
@@ -118,7 +119,7 @@ export interface Page {
 
 export interface Workspace {
   accounts?: import("@nexus/adapters").Account[];
-  runs?: import("@nexus/core").PastRun[];
+  runs?: (import("@nexus/core").PastRun | ReturnType<import("@nexus/storage").Store["chats"]>[number])[];
   archived?: boolean;
   page?: Page;
   root: string;
@@ -171,6 +172,9 @@ export interface Workspace {
   field: number;
   worker: number;
   scroll: number;
+  showToolOutput?: boolean;
+  chatId?: string;
+  chat: import("@nexus/storage").ChatMessage[];
   permScroll: number;
   folded: Set<string>;
   notice: string;
@@ -186,7 +190,7 @@ export function workspace(root: string, branch: string, configPath: string, conf
     usage: [], dollars: false, memory: [], worktrees: 0, warnings: [],
     goal: "", planWarnings: [], planning: false, engine: { busy: false, pending: [] }, persistent: false, mode: "plan", choice: 0, feedback: [],
     logs: new Map(), diff: "", diffOnly: false, raw: false, search: "", selected: 0, field: 0, worker: 0,
-    scroll: 0, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
+    chat: [], scroll: 0, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
   };
 }
 

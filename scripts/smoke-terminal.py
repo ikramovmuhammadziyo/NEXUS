@@ -133,10 +133,54 @@ esac
             (opts.record / f"{name}-{cols}x{rows}.ansi").write_bytes(stream)
 
     def swarm():
+        nonlocal child, last
         expect("Connected Agents")
         expect("Codex CLI")
         pump(.25)
         record("welcome")
+        (base / "chat-mode").touch()
+        original = (repo / "README.md").read_text()
+        (repo / "README.md").write_text("unfinished edit\n")
+        key("Hello agent\r")
+        expect("First response")
+        expect("Ran 3 commands")
+        assert b"expanded-only-" not in stream
+        key("\x0f")
+        expect("expanded-only-2")
+        expect("collapse tool output")
+        record("expanded")
+        key("\x0f")
+        expect("expand tool output")
+        key("\x03\x03")
+        child.wait(timeout=8)
+        pump(.1)
+        last = len(stream)
+        child = subprocess.Popen([binary, "--local"], env=env, cwd=repo, stdin=slave, stdout=slave, stderr=slave,
+                                 start_new_session=True)
+        expect("Connected Agents")
+        key("/resume\r")
+        expect("Hello agent")
+        key("\r")
+        expect("First response")
+        key("Follow up\r")
+        expect("Followup complete")
+        key("\x1b[<64;9;8M" * 20)
+        expect("Transcript start")
+        # The user turn itself is now visible at the top. The prompt must stay empty.
+        assert f"\x1b[{rows-2};1H".encode() not in stream[last:]
+        key("\x1b[<65;9;8M" * 20)
+        expect("Followup complete")
+        key("\x1b[A")
+        expect("Follow up")
+        key("\x15")
+        assert (repo / "new.txt").read_text() == "edited in chat\n"
+        assert (repo / "README.md").read_text() == "unfinished edit\n"
+        assert b"/goal Hello" not in stream
+        record("chat")
+        (repo / "new.txt").unlink()
+        (repo / "README.md").write_text(original)
+        (base / "chat-mode").unlink()
+        key("/clear\r")
         key("/")
         expect("Slash Commands")
         record("shell")
@@ -236,7 +280,7 @@ esac
             key("\x13")
             assert "claude" in json.loads((base / "config.json").read_text())["enabledAgents"]
         if not opts.swarm:
-            expect("Enter a goal")
+            expect("Message your agent")
             key("/login\r")
             expect("Enter sign in or add", 40)
             key("\x1b")
@@ -264,6 +308,8 @@ esac
         assert child.returncode == 0
         assert before == termios.tcgetattr(slave), "terminal mode changed"
         assert stream.count(b"\x1b[?1049h") == stream.count(b"\x1b[?1049l") > 0
+        for mode in [1000, 1006]:
+            assert stream.count(f"\x1b[?{mode}h".encode()) == stream.count(f"\x1b[?{mode}l".encode()) > 0
         assert stream.count(b"\x1b[?2026h") == stream.count(b"\x1b[?2026l") > 0
         assert stream.endswith(b"\x1b[?1049l"), "terminal not restored"
         assert not git("status", "--porcelain").stdout, "modified repository"
