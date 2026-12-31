@@ -6,7 +6,8 @@
 
 [![Discord](https://img.shields.io/badge/discord-community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/NNCSsbnHX)
 [![Telegram](https://img.shields.io/badge/telegram-community-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/NexusCLI)
-[![npm](https://img.shields.io/badge/npm-coming_soon-CB3837?style=for-the-badge&logo=npm&logoColor=white)](#installation)
+[![npm](https://img.shields.io/npm/v/nexus-cli-agent?style=for-the-badge&logo=npm&color=CB3837)](https://www.npmjs.com/package/nexus-cli-agent)
+[![npm downloads](https://img.shields.io/npm/dm/nexus-cli-agent?style=for-the-badge&logo=npm&color=CB3837)](https://www.npmjs.com/package/nexus-cli-agent)
 [![Donate](https://img.shields.io/badge/donate-coming_soon-FF813F?style=for-the-badge&logo=buymeacoffee&logoColor=white)](#support)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3DA639?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](#license)
 
@@ -21,12 +22,16 @@ A local terminal application that splits a single goal into tasks and runs them 
 Requires Node.js 22.19+ and Git, plus at least one agent CLI.
 
 ```bash
+npm install -g nexus-cli-agent
+```
+
+Or from source:
+
+```bash
 git clone https://github.com/ikramovmuhammadziyo/NEXUS.git
 cd NEXUS
 npm install
 npm link          # makes the `nexus` command work from this folder
-# or as a standalone package:
-npm run pack && npm install -g ./nexus-cli-nexus-1.0.0.tgz
 ```
 
 ## Usage

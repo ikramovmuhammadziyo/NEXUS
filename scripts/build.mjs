@@ -1,5 +1,5 @@
 // Bundles the workspace into dist/, a package that installs without TypeScript.
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -18,6 +18,15 @@ await build({
 });
 chmodSync("dist/nexus.js", 0o755);
 writeFileSync("dist/package.json", JSON.stringify({
-  name: "@nexus-cli/nexus", version: root.version ?? "1.0.0", type: "module",
+  name: "nexus-cli-agent", version: root.version ?? "1.0.0", type: "module",
+  description: "Local terminal orchestrator that splits one goal across claude, codex, agy, opencode, qwen and kimi agents in parallel git worktrees.",
+  license: root.license ?? "MIT",
+  author: "ikramovmuhammadziyo",
+  homepage: "https://github.com/ikramovmuhammadziyo/NEXUS#readme",
+  repository: { type: "git", url: "git+https://github.com/ikramovmuhammadziyo/NEXUS.git" },
+  bugs: { url: "https://github.com/ikramovmuhammadziyo/NEXUS/issues" },
+  keywords: ["ai", "agents", "cli", "orchestrator", "claude", "codex", "opencode", "worktree", "tui"],
   bin: { nexus: "nexus.js" }, engines: root.engines, dependencies,
 }, null, 2) + "\n");
+for (const file of ["README.md", "LICENSE", "LICENSE-APACHE"]) cpSync(file, `dist/${file}`);
+cpSync("docs/screenshots", "dist/docs/screenshots", { recursive: true });
