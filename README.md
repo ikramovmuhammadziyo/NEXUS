@@ -201,7 +201,7 @@ If an agent writes outside its allowed paths, the task stays quarantined. Approv
 
 ## Not verified yet
 
-Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kimi` against their cloud services, flicker-free rendering in terminals (checked by eye), and Windows. Details: [docs/spec-conformance.md](docs/spec-conformance.md) and [docs/implementation-plan.md](docs/implementation-plan.md).
+Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kimi` against their cloud services, flicker-free rendering in terminals (checked by eye), and Windows.
 
 ## Support
 
