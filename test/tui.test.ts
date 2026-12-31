@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
 import { Config } from "@nexus/protocol";
 import { differential, render, visibleWidth, workspace } from "@nexus/tui";
+import { Editor } from "../packages/tui/src/state.ts";
 import { deliberate } from "../packages/tui/src/edit.ts";
 import { settingsMenuKey } from "../packages/tui/src/mapping.ts";
 import { settingsChoices, settingsPanel } from "../packages/tui/src/settings.ts";
@@ -76,6 +77,11 @@ test("settings picker opens sub-screens and cycles simple options at once", () =
   press("right");
   expect(ui.config.theme).toBe("light");
   expect(notices.at(-1)).toBe("Theme light");
+
+  pick("density");
+  press("right");
+  expect(ui.config.tui.toolDensity).toBe("compact");
+  expect(notices.at(-1)).toBe("Tool call density compact");
 
   pick("tui");
   press("return");
@@ -170,4 +176,57 @@ test("dragging selects and copies screen text, and full screen uses the alternat
   expect(enterScreen(true, true).startsWith("\x1b[?1049h")).toBe(true);
   for (const code of ["\x1b[?1002l", "\x1b[?1006l", "\x1b[?1049l"]) expect(leaveScreen(true, true)).toContain(code);
   expect(enterScreen(false, false)).not.toContain("1049");
+});
+
+
+test("chat turns show folded thinking, usage metadata, context and shell chips", () => {
+  const ui = workspace("/project", "main", "/config.json", Config.parse({}));
+  ui.branch = "main";
+  ui.dirty = true;
+  ui.chat.push({
+    question: "Salom", agent: "claude (claude-opus-5-6, high)", reply: "Javob", pending: false,
+    startedAt: 1000, durationMs: 2500, cli: "claude", model: "claude-opus-5-6", effort: "high",
+    parts: [{ type: "thinking", text: "", startedAt: 1000, endedAt: 1800 }, "Javob"],
+    usage: { inputTokens: 12000, outputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.02 },
+  });
+  const text = render(ui, 120, 36, false).lines.join("\n");
+  expect(text).toContain("Thinking");
+  expect(text).toContain("reasoning hidden");
+  expect(text).toContain("Javob");
+  expect(text).toContain("2.5s");
+  expect(text).toContain("↓ 12.0k ↑ 500");
+  expect(text).toContain("$0.0200");
+  expect(text).toContain("ctx 12.5k/200k 6%");
+  expect(text).toContain("branch main*");
+
+  ui.config.planner = { cli: "claude", model: "claude-opus-5-6", effort: "high" };
+  ui.config.statusline = ["model", "cost"];
+  const custom = render(ui, 120, 36, false).lines.join("\n");
+  expect(custom).toContain("model claude-opus-5-6 · high");
+  expect(custom).toContain("cost $0.0200");
+  expect(custom).not.toContain("ctx 12.5k/200k");
+
+  ui.config.statusline = undefined;
+  ui.prompt.set("check @src/app.ts please");
+  ui.queued.push("follow up message");
+  const shell = render(ui, 120, 36, false).lines.join("\n");
+  expect(shell).toContain("@src/app.ts");
+  expect(shell).toContain("context");
+  expect(shell).toContain("queued 1. follow up message");
+  expect(shell).toContain("Esc edits last queued message");
+});
+
+test("a multi-line editor moves vertically and returns false at the edges", () => {
+  const editor = new Editor();
+  editor.set("abc\ndefgh\nij");
+  expect(editor.moveVertical(-1)).toBe(true);
+  expect(editor.cursor).toBe(6); // after "de" in "defgh"
+  expect(editor.moveVertical(-1)).toBe(true);
+  expect(editor.cursor).toBe(2); // after "ab" in "abc"
+  expect(editor.moveVertical(-1)).toBe(false);
+  expect(editor.moveVertical(1)).toBe(true);
+  expect(editor.cursor).toBe(6);
+  expect(editor.moveVertical(1)).toBe(true);
+  expect(editor.cursor).toBe(12);
+  expect(editor.moveVertical(1)).toBe(false);
 });

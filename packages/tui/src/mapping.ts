@@ -149,6 +149,10 @@ function cycleSetting(ui: Workspace, id: string, step: 1 | -1, apply: SettingsMe
       config.tui.fullscreen = !config.tui.fullscreen;
       notice = "TUI mode " + (config.tui.fullscreen ? "Fullscreen" : "Regular") + " · applies next launch";
       break;
+    case "density":
+      config.tui.toolDensity = next(["balanced", "compact", "detailed"], config.tui.toolDensity) as Config["tui"]["toolDensity"];
+      notice = "Tool call density " + config.tui.toolDensity;
+      break;
     case "click":
       config.tui.mouseClickExpand = !config.tui.mouseClickExpand;
       notice = "Click expands tools " + (config.tui.mouseClickExpand ? "On" : "Off");

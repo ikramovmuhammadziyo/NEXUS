@@ -11,6 +11,39 @@ export const clock = (ts: number) => new Date(ts).toTimeString().slice(0, 8);
 export const duration = (ms: number) => ms < 60000 ? (Math.max(0, ms) / 1000).toFixed(1) + "s"
   : Math.floor(ms / 60000) + "m " + (Math.floor(ms / 1000) % 60) + "s";
 export const countdown = (ms: number) => `${Math.floor(ms / 3600000)}h ${Math.floor(ms / 60000) % 60}m`;
+const CONTEXT_WINDOWS: Record<CliName, number> = {
+  claude: 200_000, codex: 400_000, agy: 1_000_000, opencode: 200_000, qwen: 131_072, kimi: 256_000,
+};
+/** Approximate context window of the configured model, when the CLI does not report one itself. */
+export function contextWindow(cli: CliName, model?: string) {
+  if (cli === "claude" && /(?:^|[^a-z0-9])(?:1m|1000k)/i.test(model ?? "")) return 1_000_000;
+  if (cli === "codex" && /mini/i.test(model ?? "")) return 200_000;
+  return CONTEXT_WINDOWS[cli] ?? 200_000;
+}
+/** Tokens currently in the chat context, from the last reported usage or an estimate. */
+export function chatContext(ui: Workspace) {
+  const turns = ui.chat.filter((turn) => !turn.failed);
+  const last = turns.findLast((turn) => turn.usage);
+  let tokens: number | undefined, estimated = false;
+  const cli = last?.cli ?? ui.config.planner.cli;
+  const model = last?.model ?? ui.config.planner.model;
+  if (last?.usage) {
+    const usage = last.usage;
+    tokens = usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0) + usage.outputTokens;
+  } else if (turns.length) {
+    tokens = Math.ceil(turns.slice(-12).map((turn) => turn.question + "\n" + turn.reply).join("\n").length / 4);
+    estimated = true;
+  }
+  if (!tokens) return undefined;
+  const window = contextWindow(cli, model);
+  return { tokens, window, percent: Math.min(100, Math.round(tokens / window * 100)), estimated };
+}
+/** Metered cost of the current chat, when the providers report one. */
+export function chatCost(ui: Workspace) {
+  let total = 0, any = false;
+  for (const turn of ui.chat) if (turn.usage?.costUsd != null) { total += turn.usage.costUsd; any = true; }
+  return any ? total : undefined;
+}
 export const threshold = (fraction?: number): Tone => fraction === undefined ? "teal" : fraction >= .9 ? "red" : fraction >= .7 ? "amber" : "green";
 export const progress = (fraction: number | undefined, size: number, tone: Tone = threshold(fraction)) => {
   const cells = Math.round(Math.min(Math.max(fraction ?? 0, 0), 1) * size);

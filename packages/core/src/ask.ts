@@ -18,8 +18,10 @@ const PLAN_MODE = "Plan mode is on: do not create, change or delete files, and r
 export async function chatTurn(message: string, history: string, root: string, config: Config, store: Store,
   signal: AbortSignal, stream: (chunk: string) => void, extra: {
     adapters?: Partial<Record<CliName, AgentAdapter>>; ready?: ReadyAgents; probe?: AccountProbe;
-    switched?: (from: string, to: string) => void;
+    switched?: (from: string, to: string, seat?: RoleConfig) => void;
     tool?: (call: import("@nexus/protocol").ToolCall) => void;
+    thinking?: (text: string) => void;
+    usage?: (event: Extract<AgentEvent, { type: "usage" }>) => void;
     /** In plan mode: the agent answered with a plan that waits for approval. */
     planReady?: () => void;
   } = {}) {
@@ -35,7 +37,7 @@ export async function chatTurn(message: string, history: string, root: string, c
     const next = await nextStandIn(config, original, store, spent, ready, role, probe);
     signal.throwIfAborted();
     if (!next) return false;
-    extra.switched?.(who(role), who(next));
+    extra.switched?.(who(role), who(next), next);
     role = next;
     return true;
   }
@@ -53,8 +55,9 @@ export async function chatTurn(message: string, history: string, root: string, c
         history && "Earlier conversation (context only):\n" + history, "User:\n" + message].filter(Boolean).join("\n\n"),
       onEvent(event: AgentEvent) {
         if (event.type === "tool") extra.tool?.(event.call ?? { id: randomUUID(), kind: "Tool", title: event.name, status: "completed" });
+        if (event.type === "thinking") extra.thinking?.(event.text);
         if (event.type === "text") stream(event.text);
-        if (event.type === "usage") store.addUsage(role.cli, role.model, "chat", "chat", event);
+        if (event.type === "usage") { extra.usage?.(event); store.addUsage(role.cli, role.model, "chat", "chat", event); }
         if (event.type === "quota") store.quota(seatKey(role.cli, role.account), event);
       },
     };

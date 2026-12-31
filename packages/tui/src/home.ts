@@ -44,7 +44,7 @@ export function home(ui: Workspace, w: number, h: number) {
     ui.toolRows = [];
     ui.toolOrder = [];
     ui.allToolIds = [];
-    for (const [index, turn] of ui.chat.entries()) renderTurn(turn, index, lines, w, ui, ui.now, ui.config.theme);
+    for (const [index, turn] of ui.chat.entries()) renderTurn(turn, index, lines, w, ui, ui.now, ui.config.theme, ui.config.tui.toolDensity);
     const selected = ui.toolRows.find((row) => row.id === ui.toolFocus);
     if (ui.toolAnchor != null && selected) {
       ui.scroll = Math.max(0, lines.length - h - selected.startRow + Math.max(0, ui.toolAnchor - ui.toolTop));
@@ -151,8 +151,9 @@ export function help(ui: Workspace, w: number) {
     : commands.map(([name, args, text]) => "  " + fg("teal", pad("/" + name, 18)) + pad(args, 19) + text);
   return [heading("NEXUS CLI  ·  Commands"), "", ...list, "",
     rule(w), "Shift+Tab switches accept edits, plan mode and auto mode.",
-    "Tab completes a command or @path. Shift+Enter or Ctrl+J inserts a line.",
-    "Ctrl+C interrupts once. Press twice to exit. Ctrl+D exits an empty prompt.",
+    "Tab completes a command or @path. Shift+Enter or Ctrl+J inserts a line; ↑/↓ move between lines.",
+    "Ctrl+R searches prompt history. Ctrl+C interrupts once; press twice to exit. Ctrl+D exits an empty prompt.",
+    "Tool cards fold; ↑/↓ density lives in /settings (compact, balanced, detailed).",
     "The planner and all workers share /memory for this repository.",
     "Configuration  " + shortPath(ui.configPath),
     ui.persistent ? "Use /detach to leave a run active, then nexus attach to reconnect." : "This session runs in the foreground.",

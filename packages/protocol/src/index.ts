@@ -124,10 +124,11 @@ export const Config = z.object({
   // Spec `4: configurable auto-allow rules for safe reads inside the
   // cooperative PermissionBroker (tool names or ACP tool kinds).
   permissions: z.object({ autoAllowTools: z.array(z.string()).default([]) }).optional(),
-  tui: z.object({ fullscreen: z.boolean().default(true), mouseClickExpand: z.boolean().default(false) })
-    .default({ fullscreen: true, mouseClickExpand: false }),
+  tui: z.object({ fullscreen: z.boolean().default(true), mouseClickExpand: z.boolean().default(false),
+    toolDensity: z.enum(["compact", "balanced", "detailed"]).default("balanced") })
+    .default({ fullscreen: true, mouseClickExpand: false, toolDensity: "balanced" }),
   theme: z.enum(["dark", "light", "mono"]).default("dark"),
-  statusline: z.array(z.enum(["agents", "worktrees", "slots", "memory", "cpu", "usage"])).optional(),
+  statusline: z.array(z.enum(["agents", "worktrees", "slots", "memory", "cpu", "usage", "context", "model", "cost", "branch"])).optional(),
   // The operator's own Ctrl+letter shortcuts for / commands. Ctrl+C and Ctrl+D keep their meaning.
   keys: z.record(z.string().regex(/^ctrl\+[bfgklnopqrtvxyz]$/, "use ctrl+ one of b f g k l n o p q r t v x y z"), z.string().startsWith("/")).default({}),
 });
@@ -150,7 +151,19 @@ export interface ToolCall {
   durationMs?: number;
   diffStats?: { added: number; removed: number };
   changes?: Array<{ path: string; kind: "add" | "update" | "delete"; added?: number; removed?: number; diff?: string }>;
+  /** Set by the tool tracker while a call is running, for live elapsed time. */
+  startedAt?: number;
 }
+
+/** A folded reasoning block in a chat turn. Text may be empty when a CLI keeps thoughts private. */
+export interface ThinkingPart {
+  type: "thinking";
+  text: string;
+  startedAt?: number;
+  endedAt?: number;
+}
+export const isThinkingPart = (part: string | ToolCall | ThinkingPart): part is ThinkingPart =>
+  typeof part !== "string" && (part as ThinkingPart).type === "thinking";
 
 export type AgentEvent =
   | { type: "init"; sessionId?: string }

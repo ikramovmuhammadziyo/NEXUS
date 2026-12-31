@@ -64,7 +64,7 @@ export function settings(config: Config): Setting[] {
 }
 
 export type SettingsAction = "roles" | "models" | "limits" | "budgets" | "usage" | "agents";
-export type SettingsChoiceId = SettingsAction | "theme" | "tui" | "click" | "compact";
+export type SettingsChoiceId = SettingsAction | "theme" | "tui" | "density" | "click" | "compact";
 
 export interface SettingsChoice {
   id: SettingsChoiceId;
@@ -108,6 +108,10 @@ export function settingsChoices(ui: Workspace): SettingsChoice[] {
     {
       id: "tui", label: "TUI mode", value: config.tui.fullscreen ? "Fullscreen" : "Regular", values: ["Fullscreen", "Regular"],
       description: "Fullscreen uses the alternate screen, Regular keeps scrollback. Applies next launch.",
+    },
+    {
+      id: "density", label: "Tool call density", value: config.tui.toolDensity, values: ["balanced", "compact", "detailed"],
+      description: "Fold repeated commands and choose how many lines each tool call previews.",
     },
     ...(config.tui.fullscreen ? [] : [{
       id: "click" as const, label: "Click expands tools", value: config.tui.mouseClickExpand ? "On" : "Off", values: ["Off", "On"],

@@ -5,11 +5,11 @@ import { agents, help, home, onboarding } from "./home.ts";
 import { usage, memory } from "./ledger.ts";
 import { dag } from "./plan.ts";
 import { limitsPanel, modelPanel, quickRouting, rolePanel, settingsPanel } from "./settings.ts";
-import { active, agentIds, choices, slashMatches, type Editor, type Screen, type Workspace } from "./state.ts";
+import { active, agentIds, choices, defaultStatusline, slashMatches, type Editor, type Screen, type StatuslineItem, type Workspace } from "./state.ts";
 import { accountsPanel, pagePanel, runsPanel } from "./everyday.ts";
 import { asidePanel, mcpPanel, modeTag, pluginsPanel, skillsPanel } from "./tools.ts";
 import { dashboard, logs, merge } from "./workers.ts";
-import { action, controls, dot, endFit, heading, money, selected, shortPath, usagePill } from "./widgets.ts";
+import { action, chatContext, chatCost, controls, dot, endFit, heading, money, selected, shortPath, threshold, usagePill } from "./widgets.ts";
 
 const views: Record<Screen, (ui: Workspace, w: number, h: number) => string[]> = {
   home, onboarding, settings: settingsPanel, models: modelPanel, roles: rolePanel, limits: limitsPanel, status: dashboard, logs, merge, plan: dag, agents, help, usage, memory,
@@ -26,7 +26,7 @@ function header(ui: Workspace, w: number) {
     setup ? "System Scan" : fg("muted", "Workspace: ") + shortPath(ui.root)].join(dot);
   const planner = (ui.screen === "plan" ? ui.routing : ["status", "logs", "merge"].includes(ui.screen) ? run?.config : undefined)?.planner ?? ui.config.planner;
   const mode = setup ? "Auto-Discovery Mode" : settings ? (ui.screen === "settings" ? "Settings" : ui.screen === "limits" ? "Concurrency & Isolation" : "Role & Agent Mapping") :
-    ui.screen === "home" ? "Chat: " + clean(planner.model ?? labels[planner.cli]) :
+    ui.screen === "home" ? "Chat: " + clean(planner.model ?? labels[planner.cli]) + (planner.effort ? " · " + clean(planner.effort) : "") :
     ui.screen === "agents" ? "/agents Status & Local Models" : ui.screen === "models" ? "/model" :
     ["mcp", "skills", "plugins", "btw"].includes(ui.screen) ? "/" + ui.screen : ui.screen === "accounts" ? "/login" : ui.screen === "runs" ? "/resume" :
     ui.screen === "page" ? ui.page?.title.split(" ")[0] ?? "" : ui.screen === "logs" ? "Live Stream: /logs " + (run?.tasks[ui.worker]?.id ?? "—") :
@@ -90,17 +90,30 @@ function stats(ui: Workspace, w: number) {
   const running = tasks.filter(active).length;
   const queued = tasks.filter((t) => t.status === "WAIT_SLOT").length;
   const capacity = ui.engine.run?.config.maxWorkers ?? ui.config.maxWorkers;
-  const shown = (item: NonNullable<typeof ui.config.statusline>[number]) => !ui.config.statusline || ui.config.statusline.includes(item);
+  const line = ui.config.statusline ?? defaultStatusline;
+  const shown = (item: StatuslineItem) => line.includes(item);
+  const planner = (ui.screen === "plan" ? ui.routing : ["status", "logs", "merge"].includes(ui.screen) ? ui.engine.run?.config : undefined)?.planner ?? ui.config.planner;
+  const branch = shown("branch") && ui.branch ? fg("muted", "branch ") + fg("teal", clean(ui.branch) + (ui.dirty ? "*" : "")) : "";
+  const ctx = chatContext(ui);
+  const percent = ctx ? ctx.percent : 0;
+  const tokens = (n: number) => n >= 1_000_000 ? (n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0) + "M"
+    : n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0) + "k" : String(n);
+  const context = shown("context") && ctx ? fg("muted", "ctx ") + fg(threshold(percent / 100),
+    (ctx.estimated ? "~" : "") + tokens(ctx.tokens) + "/" + tokens(ctx.window) + " " + (percent < 1 ? "<1" : percent) + "%") : "";
+  const model = shown("model") ? fg("muted", "model ") + clean(planner.model ?? labels[planner.cli]) + (planner.effort ? " · " + clean(planner.effort) : "") : "";
+  const cost = chatCost(ui);
+  const leading = [branch, context, model].filter(Boolean);
   const host = [...(shown("memory") ? ["Memory: " + Math.round(ui.rss / 1024 / 1024) + "MB"] : []), ...(ui.cpu === undefined || !shown("cpu") ? [] : ["CPU: " + Math.round(ui.cpu) + "%"])];
-  let body = [...(shown("agents") ? [count + " Agents"] : []), ...(shown("worktrees") ? [ui.worktrees + " Worktrees"] : []),
-    ...(ui.engine.busy && shown("slots") ? [running + "/" + capacity + " slots"] : []), ...(queued && shown("slots") ? [queued + " queued"] : []), ...host];
+  let body = [...leading, ...(shown("agents") ? [count + " Agents"] : []), ...(shown("worktrees") ? [ui.worktrees + " Worktrees"] : []),
+    ...(ui.engine.busy && shown("slots") ? [running + "/" + capacity + " slots"] : []), ...(queued && shown("slots") ? [queued + " queued"] : []),
+    ...(shown("cost") && cost != null ? [fg("muted", "cost ") + money(cost)] : []), ...host];
   if (ui.screen === "plan" && ui.plan) {
     const routing = ui.routing ?? ui.config;
     const assigned = new Set(ui.plan.tasks.map((t) => routing.roles[t.role]?.cli)).size;
-    body = [ui.plan.tasks.length + " Tasks", assigned + " Agents Assigned", fg("green", "Git Worktree Isolation Ready"), ...host];
+    body = [...leading, ui.plan.tasks.length + " Tasks", assigned + " Agents Assigned", fg("green", "Git Worktree Isolation Ready"), ...host];
   } else if (ui.screen === "merge" && tasks.length) {
     const files = tasks.flatMap((t) => t.files);
-    body = [tasks.filter((t) => t.branch).length + " Branches", files.length + " Files",
+    body = [...leading, tasks.filter((t) => t.branch).length + " Branches", files.length + " Files",
       files.reduce((n, f) => n + f.added + f.removed, 0) + " lines", ...host];
   } else if (ui.screen === "logs" && tasks.some((t) => t.cost !== undefined)) {
     body.push("Cost: " + money(tasks.reduce((n, t) => n + (t.cost ?? 0), 0)) + " Total");
@@ -210,11 +223,20 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   const showHint = !!hint && shell && !ui.prompt.value && w >= visibleWidth(hint) + 18;
   const editor = input(ui.prompt, showHint ? w - visibleWidth(hint) - 1 : w, placeholder);
   if (showHint) editor[0] = sides(editor[0], fg("dim", hint), w);
+  const refs = shell ? [...new Set(ui.prompt.value.match(/(?:^|\s)@[A-Za-z0-9._/-]+/g)?.map((ref) => ref.trim()) ?? [])] : [];
+  const chips = refs.length ? ["  " + fg("muted", "context ") + refs.map((ref) => bg("surface", fg("teal", " " + clean(ref) + " "))).join(" ")] : [];
+  const queuedLines = shell && ui.queued.length ? [
+    rule(w),
+    ...ui.queued.slice(0, 2).map((entry, index) => fg("dim", "  queued ") +
+      fg("muted", fit((index + 1) + ". " + clean(entry.replace(/\s+/g, " ")), w - 11))),
+    ...(ui.queued.length > 2 ? [fg("dim", "  +" + (ui.queued.length - 2) + " more queued · Esc edits last")] :
+      [fg("dim", "  Esc edits last queued message")]),
+  ] : [];
   const footer = ui.engine.pending.length ? [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []),
     line || fg("amber", "Waiting for your decision" + (ui.engine.pending.length > 1 ? " · " + ui.engine.pending.length + " requests" : "")),
     fg("muted", "↑↓ Scroll request · Esc Deny · Ctrl+C Stop")] :
     setup ? [rule(w), ...(ui.prompt.value ? [...(line ? [line] : []), ...editor] : [line || helpText])] :
-    shell ? [line || rule(w), ...editor, rule(w), stats(ui, w)] :
+    shell ? [line || rule(w), ...chips, ...editor, ...queuedLines, rule(w), stats(ui, w)] :
       [rule(w), ...(rows >= 25 ? [stats(ui, w)] : []), line || helpText, ...editor];
   const transcript = shell && !!ui.chat.length;
   if (transcript) {

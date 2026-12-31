@@ -236,7 +236,7 @@ test("the workspace signs agents in and out and runs the everyday commands", asy
     expect(saved().theme).toBe("light");
     await type("/statusline\r");
     await type("usage"); await press(enter);
-    expect(saved().statusline).toEqual(["agents", "worktrees", "slots", "memory", "cpu"]);
+    expect(saved().statusline).toEqual(["agents", "worktrees", "slots", "memory", "cpu", "context", "branch"]);
     await press("\x1b");
 
     screen = "";

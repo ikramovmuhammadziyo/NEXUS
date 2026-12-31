@@ -153,6 +153,7 @@ export function toolTracker(now = Date.now) {
     const prior = calls.get(call.id);
     if (call.status === "running" && !prior) starts.set(call.id, now());
     const updated = { ...prior, ...call };
+    if (updated.status === "running" && starts.has(call.id)) updated.startedAt = starts.get(call.id);
     if (prior && (call.kind === "Tool" || call.title === call.kind)) { updated.kind = prior.kind; updated.title = prior.title; }
     if (prior?.changes && call.changes) {
       const previous = new Map(prior.changes.map((f) => [f.path, f]));

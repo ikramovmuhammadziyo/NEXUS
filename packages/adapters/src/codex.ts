@@ -57,6 +57,7 @@ export const codex: AgentAdapter = {
     }
     if (m.type === "item.completed") {
       const item = m.item ?? {};
+      if (item.type === "reasoning") return [{ type: "thinking", text: "" }];
       if (item.type === "agent_message") return [{ type: "text", text: item.text ?? "" }];
       return []; // item-level "error" is advisory (e.g. model-metadata fallback warning)
     }

@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   Config, type AgentEvent, type CliName, type FileStat, type PermissionDecision, type PermissionRequest,
-  type RoleConfig, type RunRecord, type RunStatus, type TaskSpec, type TaskStatus,
+  type RoleConfig, type RunRecord, type RunStatus, type TaskSpec, type TaskStatus, type ThinkingPart, type ToolCall,
 } from "@nexus/protocol";
 import { redact } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -31,9 +31,19 @@ export function memoryRoot(root: string) {
   } catch { return root; } // Non-Git or a submodule with a separate gitdir.
 }
 
+export interface ChatTokenUsage {
+  inputTokens: number; outputTokens: number;
+  cacheReadTokens?: number; cacheWriteTokens?: number;
+  costUsd?: number;
+}
+
 export interface ChatMessage {
   question: string; agent: string; reply: string; pending: boolean; failed?: boolean;
-  parts?: (string | import("@nexus/protocol").ToolCall)[];
+  parts?: (string | ToolCall | ThinkingPart)[];
+  /** The planner seat that answered (after any limit hand-over). */
+  cli?: CliName; model?: string; effort?: string;
+  startedAt?: number; durationMs?: number;
+  usage?: ChatTokenUsage;
 }
 
 export class Store {

@@ -79,6 +79,7 @@ export const claude: AgentAdapter = {
     if (m.type === "assistant") {
       return (m.message?.content ?? []).flatMap((block: any): AgentEvent[] =>
         block.type === "text" ? [{ type: "text", text: block.text }]
+          : block.type === "thinking" || block.type === "redacted_thinking" ? [{ type: "thinking", text: "" }]
           : block.type === "tool_use" ? [{ type: "tool", name: block.name, call: toolCall(block.id, block.name, block, "running") }] : []);
     }
     if (m.type === "rate_limit_event") {
@@ -126,6 +127,7 @@ export const opencode: AgentAdapter = {
   },
   parse(m) {
     const part = m.part ?? {};
+    if (m.type === "reasoning" || part.type === "reasoning") return [{ type: "thinking", text: "" }];
     if (m.type === "text") return [{ type: "text", text: part.text ?? "" }];
     if (m.type === "tool_use") {
       const state = part.state ?? {};

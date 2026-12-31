@@ -80,6 +80,27 @@ export class Editor {
     this.value = this.value.slice(0, start) + this.value.slice(Math.max(pos, this.cursor));
     this.cursor = start;
   }
+  /** Move between logical lines of a multi-line prompt, keeping the column when possible. */
+  moveVertical(direction: -1 | 1) {
+    const value = this.value;
+    const start = this.cursor > 0 ? value.lastIndexOf("\n", this.cursor - 1) + 1 : 0;
+    const endAt = value.indexOf("\n", this.cursor);
+    const end = endAt === -1 ? value.length : endAt;
+    const column = this.cursor - start;
+    if (direction < 0) {
+      if (start === 0) return false;
+      const previousEnd = start - 1;
+      const previousStart = previousEnd > 0 ? value.lastIndexOf("\n", previousEnd - 1) + 1 : 0;
+      this.cursor = previousStart + Math.min(column, previousEnd - previousStart);
+    } else {
+      if (end === value.length) return false;
+      const nextStart = end + 1;
+      const nextEndAt = value.indexOf("\n", nextStart);
+      const nextEnd = nextEndAt === -1 ? value.length : nextEndAt;
+      this.cursor = nextStart + Math.min(column, nextEnd - nextStart);
+    }
+    return true;
+  }
 }
 
 export class Ring<T> {
@@ -177,6 +198,8 @@ export interface Workspace extends ToolView {
   settingsFocus: number;
   worker: number;
   scroll: number;
+  /** Whether the workspace checkout has uncommitted changes. */
+  dirty: boolean;
   chatId?: string;
   chat: import("@nexus/storage").ChatMessage[];
   permScroll: number;
@@ -194,9 +217,13 @@ export function workspace(root: string, branch: string, configPath: string, conf
     usage: [], dollars: false, memory: [], worktrees: 0, warnings: [],
     goal: "", planWarnings: [], planning: false, engine: { busy: false, pending: [] }, persistent: false, mode: "plan", choice: 0, feedback: [],
     logs: new Map(), diff: "", diffOnly: false, raw: false, search: "", selected: 0, field: 0, settingsFocus: 0, worker: 0,
-    ...toolState(), queued: [], chat: [], scroll: 0, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
+    ...toolState(), queued: [], chat: [], scroll: 0, dirty: false, permScroll: 0, folded: new Set(), notice: "", error: "", now: Date.now(), rss: process.memoryUsage().rss,
   };
 }
+
+export const statuslineItems = ["agents", "worktrees", "slots", "memory", "cpu", "usage", "context", "model", "cost", "branch"] as const;
+export type StatuslineItem = (typeof statuslineItems)[number];
+export const defaultStatusline: readonly StatuslineItem[] = ["agents", "worktrees", "slots", "memory", "cpu", "usage", "context", "branch"];
 
 export const builtInRoles = ["planner", "backend", "frontend", "database", "tester", "docs", "reviewer"];
 

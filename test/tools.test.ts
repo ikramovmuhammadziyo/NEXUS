@@ -54,7 +54,7 @@ test("Codex updates retain the command, failure tail, elapsed time and real file
   expect(calls[1].title).toBe("npm test");
   expect(calls[2]).toMatchObject({status:"failed",exitCode:1,durationMs:1200});
   const view = renderTools(calls.slice(2), 90, toolState(), now).map(plain).join("\n");
-  expect(view).toMatch(/× Bash\s+npm test/);
+  expect(view).toMatch(/× ❯ Bash\s+npm test/);
   expect(view).toContain("exit 1 · 1.2s");
   expect(view).toContain("last");
   expect(view).not.toMatch(/omit|command_execution|file_change|\+0 -0/);
@@ -68,14 +68,14 @@ test("groups stop at prose, changes, failures and the end of each turn", () => {
     {...bash("file"),kind:"Edit" as const}, {...bash("bad"),status:"failed" as const}, bash("one"), bash("two")];
   const rows = renderTools(items,80,toolState(),0).map(plain).join("\n");
   expect(rows.match(/Ran 3 commands/g)).toHaveLength(1);
-  expect(rows).toMatch(/Ran 3 commands[\s\S]*O‘zbekcha matn[\s\S]*Edit[\s\S]*× Bash/);
+  expect(rows).toMatch(/Ran 3 commands[\s\S]*O‘zbekcha matn[\s\S]*Edit[\s\S]*× ❯ Bash/);
   expect(rows).not.toContain("hidden");
   const view = toolState();
   renderTools(items, 80, view, 0);
   toggleTool(view, view.toolOrder[0]);
   const nested = renderTools(items, 80, view, 0).map(plain).join("\n");
   expect(nested).toContain("hidden");
-  expect(nested).toContain("▸ ● Bash");
+  expect(nested).toContain("▸ ● ❯ Bash");
   const long = bash("ls", Array(224).fill("data").join("\n"));
   toggleTool(view, "ls");
   expect(renderTools([long],80,view,0).map(plain).join("\n")).toContain("25 more lines truncated");
@@ -165,4 +165,47 @@ test("resizing and scrolling recompute visible, one-based tool ranges", () => {
     expect(first.id).toBe("0:x");
     expect(up[first.startRow - 1]).toContain("Bash");
   }
+});
+
+
+test("tool density, live elapsed, thinking blocks, search highlights and diff line numbers", () => {
+  const running: ToolCall = { id: "run", kind: "Bash", status: "running", title: "npm test", startedAt: 1000 };
+  expect(renderTools([running], 80, toolState(), 3500).map(plain).join("\n")).toContain("2.5s");
+
+  const read = bash("a.ts", "l1\nl2\nl3\nl4\nl5\n");
+  const compactView = renderTools([read], 80, toolState(), 0, false, "", 0, "compact").map(plain).join("\n");
+  const balancedView = renderTools([read], 80, toolState(), 0, false, "", 0, "balanced").map(plain).join("\n");
+  const detailedView = renderTools([read], 80, toolState(), 0, false, "", 0, "detailed").map(plain).join("\n");
+  expect(compactView).not.toContain("l1");
+  expect(balancedView).toContain("l2");
+  expect(detailedView).toContain("l4");
+
+  const two = [bash("one", "a"), bash("two", "b")];
+  expect(renderTools(two, 80, toolState(), 0, false, "", 0, "compact").map(plain).join("\n")).toContain("Ran 2 commands");
+  expect(renderTools(two, 80, toolState(), 0, false, "", 0, "balanced").map(plain).join("\n")).not.toContain("Ran 2 commands");
+
+  const search = toolCall("s", "Search", { pattern: "needle", path: "src", output: "src/a.ts:1:needle here\nsrc/b.ts:2:needle there" }, "completed");
+  const painted = renderTools([search], 90, toolState(), 0).join("\n");
+  expect(painted).toContain("needle");
+  expect(painted).toContain("\x1b[48;2;");
+
+  const diffEdit = { ...bash("a.ts"), kind: "Edit" as const,
+    diff: "diff --git a/a.ts b/a.ts\nindex 1..2 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n context" };
+  const expanded = toolState();
+  expanded.expandedIds.add("a.ts");
+  const diffOut = renderTools([diffEdit], 90, expanded, 0).map(plain).join("\n");
+  expect(diffOut).toContain("@@ -1,2 +1,2 @@");
+  expect(diffOut).toContain("1 - old");
+  expect(diffOut).toContain("1 + new");
+
+  const thinking: ToolCall | { type: "thinking"; text: string; startedAt: number; endedAt?: number } =
+    { type: "thinking", text: "", startedAt: 1000, endedAt: 2400 };
+  const folded = renderTools(["hello", thinking], 80, toolState(), 3000).map(plain).join("\n");
+  expect(folded).toMatch(/◇ Thinking\s+1\.4s\s+reasoning hidden/);
+  const view = toolState();
+  view.expandedIds.add("thinking:1");
+  const opened = renderTools(["hello", thinking], 80, view, 3000).map(plain).join("\n");
+  expect(opened).toContain("provider keeps model reasoning private");
+  const active = { type: "thinking" as const, text: "safe summary", startedAt: 1000 };
+  expect(renderTools([active], 80, toolState(), 2200).map(plain).join("\n")).toContain("safe summary");
 });

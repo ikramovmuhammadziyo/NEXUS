@@ -13,7 +13,7 @@ import type { Store } from "@nexus/storage";
 import { bg, box, clean, fg, fit, pad, rule, spaces, strong, visibleWidth, wrap, wrapWords } from "./cells.ts";
 import { openDialog } from "./edit.ts";
 import { copyText } from "./selection.ts";
-import { clamp, commands, type Page, type Screen, type Workspace } from "./state.ts";
+import { clamp, commands, defaultStatusline, statuslineItems, type Page, type Screen, type Workspace } from "./state.ts";
 import type { Press } from "./terminal.ts";
 
 // ---- drawing ----
@@ -525,14 +525,13 @@ export function everyday(ctx: Context) {
   }
 
   function statusline() {
-    const all = ["agents", "worktrees", "slots", "memory", "cpu", "usage"] as const;
-    const shown = ui.config.statusline ?? [...all];
+    const shown = ui.config.statusline ?? defaultStatusline;
     openDialog(ui, "Status line", (choice) => {
-      const item = all.find((name) => choice.endsWith(" " + name));
+      const item = statuslineItems.find((name) => choice.endsWith(" " + name));
       if (!item) return;
-      keep({ ...structuredClone(ui.config), statusline: all.filter((name) => (name === item) !== shown.includes(name)) }, "Status line");
+      keep({ ...structuredClone(ui.config), statusline: statuslineItems.filter((name) => (name === item) !== shown.includes(name)) }, "Status line");
       statusline();
-    }, [...all.map((name) => (shown.includes(name) ? "✓ " : "✗ ") + name), "Done"], "", false, "Enter switches an item on or off.");
+    }, [...statuslineItems.map((name) => (shown.includes(name) ? "✓ " : "✗ ") + name), "Done"], "", false, "Enter switches an item on or off.");
   }
 
   function keymap() {
@@ -551,7 +550,8 @@ export function everyday(ctx: Context) {
       },
       lines: [
         "Built in:", "  Shift+Tab        switch accept edits / plan / auto", "  Tab              complete a command or @path",
-        "  Shift+Enter      new line (also Ctrl+J)", "  Ctrl+C           interrupt; twice to exit", "  Ctrl+D           exit from an empty prompt",
+        "  Shift+Enter      new line (also Ctrl+J)", "  ↑ / ↓            move between prompt lines; history at the edges",
+        "  Ctrl+R           search prompt history", "  Ctrl+C           interrupt; twice to exit", "  Ctrl+D           exit from an empty prompt",
         "  Ctrl+A / Ctrl+E  start / end of line", "  Ctrl+U / Ctrl+W  clear line / delete word", "  Ctrl+S           save settings", "",
         "Yours:", ...(bound.length ? bound.map(([k, v]) => "  " + pad(k, 17) + v) : ["  none — press A to add one"]),
       ],

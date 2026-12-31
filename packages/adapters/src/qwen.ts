@@ -32,6 +32,7 @@ export const qwen: AgentAdapter = {
     if (m.type === "assistant") {
       const events = (m.message?.content ?? []).flatMap((block: any): AgentEvent[] =>
         block.type === "text" ? [{ type: "text", text: block.text }]
+          : block.type === "thinking" || block.type === "redacted_thinking" ? [{ type: "thinking", text: "" }]
           : block.type === "tool_use" && block.name === "todo_write" ? [{ type: "plan", replace: true,
             steps: (block.input?.todos ?? []).map((t: any, i: number) => ({ id: String(t.id ?? i), title: t.content, status: t.status })) }]
           : block.type === "tool_use" && block.name !== "structured_output" ? [{ type: "tool", name: block.name, call: toolCall(block.id, block.name, block, "running") }]

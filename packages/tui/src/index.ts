@@ -9,7 +9,7 @@ import {
   chatTurn, askAside, checkPlan, exportRun, git, isQuarantined, planGoal, previewDiff, pruneMissing, readLog, reconcile,
   who, type EngineAction, type EngineEvent, type EnginePort, type EngineSnapshot,
 } from "@nexus/core";
-import { CliName, type Config, type Mode, type PermissionAnswer, type Plan } from "@nexus/protocol";
+import { CliName, isThinkingPart, type Config, type Mode, type PermissionAnswer, type Plan, type ThinkingPart } from "@nexus/protocol";
 import { redact, usageCsv, writeConfig, type Store } from "@nexus/storage";
 import { clean } from "./cells.ts";
 import { logText } from "./widgets.ts";
@@ -76,6 +76,7 @@ export async function runTui(options: TuiOptions) {
     failure = err;
     planner?.abort();
     asking?.abort();
+    if (gitTimer) clearTimeout(gitTimer);
     extra.close();
     term.dispose();
     finish();
@@ -87,6 +88,17 @@ export async function runTui(options: TuiOptions) {
     ui.usage = store.usage([...agents]);
     ui.savings = store.savings();
     ui.worktrees = store.trees(root).filter((tree) => tree.state !== "MISSING" && tree.taskId !== "*").length;
+  }
+
+  let gitCheck = false, gitTimer: ReturnType<typeof setTimeout> | undefined;
+  function refreshGit() {
+    if (gitCheck || closed) return;
+    gitCheck = true;
+    task(git(root, "status", "--porcelain").then((out) => { ui.dirty = !!out.trim(); }, () => {}).finally(() => { gitCheck = false; }));
+  }
+  function refreshGitSoon() {
+    if (gitTimer || closed) return;
+    gitTimer = setTimeout(() => { gitTimer = undefined; refreshGit(); }, 250);
   }
 
   async function probe() {
@@ -237,6 +249,7 @@ export async function runTui(options: TuiOptions) {
       quietSince = Date.now();
     }
     if (state.run?.status !== old.run?.status || old.busy !== state.busy) refreshUsage();
+    if (state.run?.status !== old.run?.status) refreshGitSoon();
     if (ui.screen === "memory") ui.memory = store.recentMemory(200, root);
     term.request();
   }
@@ -374,40 +387,79 @@ export async function runTui(options: TuiOptions) {
     if (ui.engine.busy || ui.planning) { ui.prompt.set(text); throw new Error("Wait for the current work or use /btw for a side question"); }
     const controller = new AbortController();
     const prior = ui.chat.filter((m) => !m.failed).slice(-12).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-24000);
-    const turn: Workspace["chat"][number] = { question: text, agent: who(ui.config.planner), reply: "", pending: true };
+    const turn: Workspace["chat"][number] = {
+      question: text, agent: who(ui.config.planner), reply: "", pending: true, startedAt: Date.now(),
+      cli: ui.config.planner.cli, model: ui.config.planner.model, effort: ui.config.planner.effort,
+    };
     const id = ui.chatId ??= randomUUID();
     const seq = store.saveTurn(root, id, turn);
     chatting = controller;
     ui.chat.push(turn);
     const parts = turn.parts = [] as NonNullable<typeof turn.parts>;
     const positions = new Map<string, number>();
+    let thinkingAt: number | undefined;
+    const closeThinking = () => {
+      if (thinkingAt === undefined) return;
+      const part = parts[thinkingAt];
+      if (part && isThinkingPart(part) && part.endedAt === undefined) part.endedAt = Date.now();
+      thinkingAt = undefined;
+    };
+    let costTotal = 0, hasCost = false;
     open("home");
     ui.toolFocus = ui.toolAnchor = undefined;
     let planned = false;
     try {
       const reply = await chatTurn(text, prior, root, { ...structuredClone(ui.config), mode: ui.mode }, store, controller.signal,
         (chunk) => {
+          closeThinking();
           turn.reply += chunk;
           if (typeof parts.at(-1) === "string") parts[parts.length - 1] += chunk;
           else parts.push(chunk);
           term.request();
         }, {
           tool(call) {
+            closeThinking();
             const i = positions.get(call.id) ?? parts.length;
             positions.set(call.id, i);
             parts[i] = call;
+            refreshGitSoon();
+            term.request();
+          },
+          thinking(chunk) {
+            const now = Date.now();
+            let part: ThinkingPart | undefined = thinkingAt !== undefined ? parts[thinkingAt] as ThinkingPart | undefined : undefined;
+            if (!part || !isThinkingPart(part) || part.endedAt !== undefined) {
+              if (part && isThinkingPart(part) && part.endedAt === undefined) part.endedAt = now;
+              part = { type: "thinking", text: "", startedAt: now };
+              thinkingAt = parts.length;
+              parts.push(part);
+            }
+            if (chunk) part.text += chunk;
+            term.request();
+          },
+          usage(event) {
+            if (event.costUsd !== undefined) { hasCost = true; costTotal += event.costUsd; }
+            turn.usage = {
+              inputTokens: event.inputTokens, outputTokens: event.outputTokens,
+              cacheReadTokens: event.cacheReadTokens, cacheWriteTokens: event.cacheWriteTokens,
+              costUsd: hasCost ? costTotal : undefined,
+            };
             term.request();
           },
           planReady: () => { planned = true; },
-          switched: (from, to) => {
+          switched: (from, to, seat) => {
+            closeThinking();
             turn.agent = to;
+            if (seat) { turn.cli = seat.cli; turn.model = seat.model; turn.effort = seat.effort; }
             parts.length = 0;
             positions.clear();
+            thinkingAt = undefined;
             turn.reply = "";
             ui.notice = "Limit · " + from + " → " + to;
             term.request();
           },
         });
+      closeThinking();
       // The marker only tells NEXUS to offer "proceed"; it is not part of the answer.
       if (planned) {
         turn.reply = withoutPlanMark(turn.reply);
@@ -416,20 +468,24 @@ export async function runTui(options: TuiOptions) {
       if (reply && !turn.reply.trim().endsWith(reply)) parts.push(reply);
       turn.reply = reply || turn.reply || "Agent finished without a text reply.";
     } catch (error) {
+      closeThinking();
       turn.failed = true;
       turn.reply = controller.signal.aborted ? "Stopped." : redact((error as Error).message);
       parts.push(turn.reply);
     } finally {
+      closeThinking();
       for (const part of parts) {
-        if (typeof part !== "string" && part.status === "running") {
+        if (typeof part !== "string" && !isThinkingPart(part) && part.status === "running") {
           part.status = turn.failed ? "failed" : "completed";
           part.summary = undefined;
         }
       }
+      turn.durationMs = Math.max(0, Date.now() - (turn.startedAt ?? Date.now()));
       turn.pending = false;
       chatting = undefined;
       store.saveTurn(root, id, turn, seq);
       refreshUsage();
+      refreshGitSoon();
       if (!closed && !controller.signal.aborted && ui.queued.length) task(chat(ui.queued.shift()!));
       else if (!closed && planned && !turn.failed && ui.mode === "plan") offerToProceed();
     }
@@ -531,6 +587,15 @@ export async function runTui(options: TuiOptions) {
   }
 
   function promptKey(key: Press) {
+    if (key.ctrl && key.name === "r") {
+      const entries = [...history].reverse().filter((line, index, all) => !!line && all.indexOf(line) === index);
+      if (!entries.length) throw new Error("No prompt history yet");
+      openDialog(ui, "History search · Ctrl+R", (choice) => {
+        ui.prompt.set(choice);
+        updateFiles();
+      }, entries, "", false, "Type to filter, ↑/↓ choose, Enter uses the prompt.");
+      return;
+    }
     const matches = slashMatches(ui);
     const files = ui.completion;
     const count = files.length || matches.length;
@@ -553,9 +618,12 @@ export async function runTui(options: TuiOptions) {
       else command("/" + name);
     } else if (key.name === "return" && !key.shift && !key.meta) command(ui.prompt.value);
     else if (key.name === "up" || key.name === "down") {
-      historyIndex = clamp(historyIndex + (key.name === "up" ? -1 : 1), history.length + 1);
-      ui.prompt.set(history[historyIndex] ?? "");
-      updateFiles();
+      if (edit(ui.prompt, key)) updateFiles();
+      else {
+        historyIndex = clamp(historyIndex + (key.name === "up" ? -1 : 1), history.length + 1);
+        ui.prompt.set(history[historyIndex] ?? "");
+        updateFiles();
+      }
     } else if (edit(ui.prompt, key)) updateFiles();
   }
 
@@ -873,6 +941,7 @@ export async function runTui(options: TuiOptions) {
     else if (options.initial === "onboarding") open("onboarding");
     reloadLogs();
     refreshUsage();
+    refreshGit();
     task(discover());
     task(probe());
     task(hostInfo().then((host) => { ui.host = host; }));

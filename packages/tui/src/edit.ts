@@ -27,6 +27,8 @@ export function edit(field: Editor, key: Press) {
     return true;
   }
   switch (key.name) {
+    case "up": return field.moveVertical(-1);
+    case "down": return field.moveVertical(1);
     case "left": field.move(-1); break;
     case "right": field.move(1); break;
     case "home": field.cursor = 0; break;
