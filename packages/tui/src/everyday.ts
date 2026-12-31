@@ -549,7 +549,9 @@ export function everyday(ctx: Context) {
           : (ui.error = "You have no shortcuts of your own"),
       },
       lines: [
-        "Built in:", "  Shift+Tab        switch accept edits / plan / auto", "  Tab              complete a command or @path",
+        "Built in:", "  Shift+Tab        switch accept edits / plan / auto",
+        "  Ctrl+S           stop the reply and send what you typed", "  Ctrl+G           edit the message in your editor",
+        "  Ctrl+V           attach the image on the clipboard", "  !command         run it in your shell (!! keeps it private)", "  Tab              complete a command or @path",
         "  Shift+Enter      new line (also Ctrl+J)", "  ↑ / ↓            move between prompt lines; history at the edges",
         "  Ctrl+R           search prompt history", "  Ctrl+C           interrupt; twice to exit", "  Ctrl+D           exit from an empty prompt",
         "  Ctrl+A / Ctrl+E  start / end of line", "  Ctrl+U / Ctrl+W  clear line / delete word", "  Ctrl+S           save settings", "",

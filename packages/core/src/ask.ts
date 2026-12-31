@@ -24,6 +24,8 @@ export async function chatTurn(message: string, history: string, root: string, c
     usage?: (event: Extract<AgentEvent, { type: "usage" }>) => void;
     /** In plan mode: the agent answered with a plan that waits for approval. */
     planReady?: () => void;
+    /** Housekeeping such as /compact is not work to remember. */
+    quiet?: boolean;
   } = {}) {
   const planning = config.mode === "plan";
   const original = { ...config.planner, readOnly: planning, autoApprove: false, allowedTools: undefined };
@@ -73,7 +75,7 @@ export async function chatTurn(message: string, history: string, root: string, c
     if (!result.ok) throw new Error(role.cli + ": " + redact(result.error ?? "Agent failed"));
     const text = redact(result.text.trim()), answer = withoutPlanMark(text);
     if (planning && answer !== text) extra.planReady?.();
-    if (answer) store.addMemory("manual", "chat", role.cli, message.slice(0, 160) + " → " + answer.slice(-420), root);
+    if (answer && !extra.quiet) store.addMemory("manual", "chat", role.cli, message.slice(0, 160) + " → " + answer.slice(-420), root);
     return answer;
   }
 }

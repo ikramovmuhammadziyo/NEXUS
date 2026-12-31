@@ -185,7 +185,11 @@ test("tool density, live elapsed, thinking blocks, search highlights and diff li
   expect(renderTools(two, 80, toolState(), 0, false, "", 0, "balanced").map(plain).join("\n")).not.toContain("Ran 2 commands");
 
   const search = toolCall("s", "Search", { pattern: "needle", path: "src", output: "src/a.ts:1:needle here\nsrc/b.ts:2:needle there" }, "completed");
-  const painted = renderTools([search], 90, toolState(), 0).join("\n");
+  // Collapsed it is one count line; opened, the matches are highlighted.
+  expect(renderTools([search], 90, toolState(), 0).map(plain).join("\n")).toContain("└ Found 2 matches in 2 files");
+  const searchView = toolState();
+  searchView.expandedIds.add("s");
+  const painted = renderTools([search], 90, searchView, 0).join("\n");
   expect(painted).toContain("needle");
   expect(painted).toContain("\x1b[48;2;");
 
@@ -208,4 +212,27 @@ test("tool density, live elapsed, thinking blocks, search highlights and diff li
   expect(opened).toContain("provider keeps model reasoning private");
   const active = { type: "thinking" as const, text: "safe summary", startedAt: 1000 };
   expect(renderTools([active], 80, toolState(), 2200).map(plain).join("\n")).toContain("safe summary");
+});
+
+test("only shell runs group, and reads, searches and one-line results show one summary line", () => {
+  const shell = (id: string, command: string, output = "") => toolCall(id, "Bash", { command, output }, "completed");
+  const view = (calls: ToolCall[]) => renderTools(calls, 100, toolState(), 0).map(plain).join("\n");
+  const own = [
+    toolCall("s", "Search", { pattern: "video", path: "src/", output: "a.ts:1:video\nb.ts:2:video" }, "completed"),
+    toolCall("r", "Read", { file_path: "package.json", output: "{\n}\n" }, "completed"),
+    toolCall("q", "Read", { file_path: "tsconfig.json", output: "{}" }, "completed"),
+  ];
+  expect(view(own)).not.toContain("Ran 3 commands");
+  expect(view(own)).toContain("└ Found 2 matches in 2 files");
+  expect(view(own)).toContain("└ 2 lines");
+
+  const group = view([shell("1", "ls -la src/"), shell("2", "git status --short"), shell("3", "cat tsconfig.json", "{}")]);
+  expect(group).toContain("Ran 3 commands  (ctrl+o to expand)");
+  expect(group).toContain("├─ ✓ ls -la src/");
+  expect(group).toContain("└─ ✓ cat tsconfig.json");
+  const many = view(Array.from({ length: 9 }, (_, i) => shell("m" + i, "echo " + i)));
+  expect(many).toContain("└─ … +5 more");
+
+  expect(view([{ ...shell("v", "codex --version", "codex-cli 0.172.0"), durationMs: 100 }])).toContain("└ codex-cli 0.172.0 · 0.1s");
+  expect(view([{ ...shell("t", "npm test", "Tests  18 passed (18)"), durationMs: 2400 }])).toContain("└ ✓ 18 passed · 2.4s");
 });

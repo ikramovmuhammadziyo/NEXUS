@@ -20,7 +20,8 @@ import { terminal, type Press } from "./terminal.ts";
 import { render } from "./screen.ts";
 import { everyday } from "./everyday.ts";
 import { copyText } from "./selection.ts";
-import { withoutPlanMark } from "@nexus/core";
+import { editExternally, PASTE_DIR, pasteImage, runShell } from "./local.ts";
+import { exclude, withoutPlanMark } from "@nexus/core";
 import { compactLabel, compactNotice, mcpKey, modeHelp, modes, parseCompact, pluginsKey, skillsKey } from "./tools.ts";
 
 export { routeRoles };
@@ -323,22 +324,119 @@ export async function runTui(options: TuiOptions) {
     } finally { ui.planning = false; planner = undefined; }
   }
 
-  async function editPlan() {
-    const path = mkdtempSync(join(tmpdir(), "nexus-plan-"));
-    const file = join(path, "plan.json");
-    writeFileSync(file, JSON.stringify(ui.plan, null, 2) + "\n", { mode: 0o600 });
+  async function external(content: string, name: string) {
     term.suspend();
+    try { return await editExternally(content, name); }
+    finally { term.resume(); }
+  }
+
+  async function editPlan() {
+    setPlan(JSON.parse(await external(JSON.stringify(ui.plan, null, 2) + "\n", "plan.json")), ui.goal, ui.routing);
+  }
+
+  async function editPrompt() {
+    const text = await external(ui.prompt.value, "message.md");
+    ui.prompt.set("");
+    edit(ui.prompt, { paste: true, text: text.replace(/\s+$/, "") } as Press);
+    updateFiles();
+  }
+
+  async function paste() {
+    const name = await pasteImage(root);
+    if (!name) { ui.notice = "No image on the clipboard"; return; }
+    await exclude(root, PASTE_DIR + "/");
+    ui.prompt.insert((ui.prompt.value && !ui.prompt.value.endsWith(" ") ? " " : "") + "@" + name + " ");
+    ui.notice = "Image attached";
+    updateFiles();
+  }
+
+  /** `!command` runs here, not in an agent. `!!command` keeps its output out of the conversation. */
+  async function shell(text: string) {
+    const command = text.replace(/^!{1,2}/, "").trim();
+    if (!command) return;
+    if (chatting) { ui.prompt.set(text); throw new Error("Wait for the reply or press Esc, then run the command"); }
+    const controller = new AbortController();
+    const turn: Workspace["chat"][number] = { question: text, agent: "shell", reply: "", pending: true, startedAt: Date.now() };
+    const call = { id: "shell", kind: "Bash" as const, title: command, command, status: "running" as "running" | "completed" | "failed",
+      output: "", exitCode: 0, startedAt: Date.now(), durationMs: undefined as number | undefined };
+    turn.parts = [call];
+    const id = ui.chatId ??= randomUUID();
+    const seq = store.saveTurn(root, id, turn);
+    chatting = controller;
+    ui.chat.push(turn);
+    open("home");
+    // The operator asked for this output, so it starts opened.
+    ui.expandedIds.add(ui.chat.length - 1 + ":" + call.id);
     try {
-      const editor = process.env.VISUAL || process.env.EDITOR || (process.platform === "win32" ? "notepad" : "vi");
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(editor, [file], { stdio: "inherit", shell: /\s/.test(editor) });
-        child.once("error", reject);
-        child.once("exit", (code) => code ? reject(new Error("Editor exited with code " + code)) : resolve());
-      });
-      setPlan(JSON.parse(readFileSync(file, "utf8")), ui.goal, ui.routing);
+      const result = await runShell(command, root, controller.signal, (all) => { turn.parts![0] = Object.assign(call, { output: all }); term.request(); });
+      Object.assign(call, { output: result.output, exitCode: result.exitCode, status: result.exitCode ? "failed" : "completed" });
+      turn.reply = redact((result.exitCode ? "exit " + result.exitCode + "\n" : "") + result.output.slice(-4000));
+    } catch (error) {
+      Object.assign(call, { status: "failed", output: (error as Error).message });
+      turn.reply = redact((error as Error).message);
     } finally {
-      rmSync(path, { recursive: true, force: true });
-      term.resume();
+      call.durationMs = turn.durationMs = Date.now() - call.startedAt;
+      turn.pending = false;
+      chatting = undefined;
+      store.saveTurn(root, id, turn, seq);
+      refreshGitSoon();
+      if (!closed && ui.queued.length) task(chat(ui.queued.shift()!));
+    }
+  }
+
+  /** Ctrl+S: headless agents cannot take a message mid-turn, so stop this turn and send it next. */
+  function steer() {
+    const text = ui.prompt.value.trim();
+    if (!text || text.startsWith("/") || text.startsWith("!")) { ui.notice = "Type the message to redirect with, then Ctrl+S"; return; }
+    if (!chatting) return command(text);
+    history.push(text);
+    historyIndex = history.length;
+    clearInput();
+    ui.queued.unshift(text);
+    chatting.abort("steer");
+  }
+
+  /** Continue in a copy of this conversation; the one it came from stays in /resume. */
+  function branchChat(turns: Workspace["chat"]) {
+    ui.chat = turns;
+    ui.chatId = turns.length ? randomUUID() : undefined;
+    for (const turn of turns) store.saveTurn(root, ui.chatId!, turn);
+    ui.scroll = 0;
+    ui.toolFocus = ui.toolAnchor = undefined;
+    ui.expandedIds.clear();
+  }
+
+  function idleChat() {
+    if (chatting) throw new Error("Wait for the current reply or press Esc first");
+    if (!ui.chat.length) throw new Error("There is no conversation yet");
+  }
+
+  async function compactChat(focus: string) {
+    idleChat();
+    const controller = new AbortController();
+    const before = ui.chat;
+    const history = before.filter((m) => !m.question.startsWith("!!")).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-60_000);
+    const turn: Workspace["chat"][number] = { question: "/compact", agent: who(ui.config.planner), reply: "", pending: true, startedAt: Date.now() };
+    chatting = controller;
+    ui.chat = [...before, turn];
+    open("home");
+    try {
+      const summary = await chatTurn("Summarize the earlier conversation so work can continue from the summary alone: the goal, decisions, files changed, " +
+        "what is done and what is left. Do not use tools. Reply with the summary only, in the conversation's language." + (focus ? " Focus on: " + focus : ""),
+        history, root, { ...structuredClone(ui.config), mode: "plan" }, store, controller.signal, () => {}, { quiet: true });
+      if (!summary) throw new Error("The agent returned no summary");
+      turn.reply = summary;
+      turn.pending = false;
+      turn.durationMs = Date.now() - turn.startedAt!;
+      branchChat([turn]);
+      ui.notice = "Compacted · the full conversation is in /resume";
+    } catch (error) {
+      ui.chat = before;
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      chatting = undefined;
+      refreshUsage();
+      if (!closed && ui.queued.length) task(chat(ui.queued.shift()!));
     }
   }
 
@@ -386,7 +484,7 @@ export async function runTui(options: TuiOptions) {
     }
     if (ui.engine.busy || ui.planning) { ui.prompt.set(text); throw new Error("Wait for the current work or use /btw for a side question"); }
     const controller = new AbortController();
-    const prior = ui.chat.filter((m) => !m.failed).slice(-12).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-24000);
+    const prior = ui.chat.filter((m) => !m.failed && !m.question.startsWith("!!")).slice(-12).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-24000);
     const turn: Workspace["chat"][number] = {
       question: text, agent: who(ui.config.planner), reply: "", pending: true, startedAt: Date.now(),
       cli: ui.config.planner.cli, model: ui.config.planner.model, effort: ui.config.planner.effort,
@@ -469,9 +567,16 @@ export async function runTui(options: TuiOptions) {
       turn.reply = reply || turn.reply || "Agent finished without a text reply.";
     } catch (error) {
       closeThinking();
-      turn.failed = true;
-      turn.reply = controller.signal.aborted ? "Stopped." : redact((error as Error).message);
-      parts.push(turn.reply);
+      if (controller.signal.reason === "steer") {
+        // Not a failure: what it had said and done stays part of the conversation.
+        const cut = "_Interrupted to take your next message._";
+        parts.push(cut);
+        turn.reply = (turn.reply + "\n" + cut).trim();
+      } else {
+        turn.failed = true;
+        turn.reply = controller.signal.aborted ? "Stopped." : redact((error as Error).message);
+        parts.push(turn.reply);
+      }
     } finally {
       closeThinking();
       for (const part of parts) {
@@ -486,7 +591,7 @@ export async function runTui(options: TuiOptions) {
       store.saveTurn(root, id, turn, seq);
       refreshUsage();
       refreshGitSoon();
-      if (!closed && !controller.signal.aborted && ui.queued.length) task(chat(ui.queued.shift()!));
+      if (!closed && (!controller.signal.aborted || controller.signal.reason === "steer") && ui.queued.length) task(chat(ui.queued.shift()!));
       else if (!closed && planned && !turn.failed && ui.mode === "plan") offerToProceed();
     }
   }
@@ -512,6 +617,7 @@ export async function runTui(options: TuiOptions) {
     if (!/^\/(?:login|logout)(?:\s|$)/i.test(text)) history.push(text);
     historyIndex = history.length;
     clearInput();
+    if (text.startsWith("!")) return task(shell(text));
     if (!text.startsWith("/")) return task(chat(text));
     const [verb] = text.split(/\s+/);
     const arg = text.slice(verb.length).trim();
@@ -523,6 +629,17 @@ export async function runTui(options: TuiOptions) {
         extra.command("/resume", arg);
         break;
       case "/plan": setMode("plan"); if (arg) task(plan(arg)); break;
+      case "/compact": task(compactChat(arg)); break;
+      case "/fork": idleChat(); branchChat(ui.chat); open("home"); ui.notice = "Forked · the original is in /resume"; break;
+      case "/undo": {
+        idleChat();
+        const last = ui.chat.at(-1)!;
+        branchChat(ui.chat.slice(0, -1));
+        open("home");
+        ui.prompt.set(last.question);
+        ui.notice = "Removed the last exchange · files it changed stay as they are";
+        break;
+      }
       case "/settings": {
         const what = arg.toLowerCase();
         if (!what) { ui.settingsFocus = 0; open("settings"); }
@@ -761,6 +878,11 @@ export async function runTui(options: TuiOptions) {
     }
     const bound = key.ctrl ? ui.config.keys["ctrl+" + key.name] : undefined;
     if (bound && ui.screen !== "onboarding") return command(bound);
+    if (key.ctrl && (ui.screen === "home" || ui.screen === "plan")) {
+      if (key.name === "s" && ui.screen === "home") return steer();
+      if (key.name === "g") return task(editPrompt());
+      if (key.name === "v" && ui.screen === "home") return task(paste());
+    }
     if (key.name === "tab" && key.shift && ui.screen !== "onboarding" && !(ui.screen === "logs" && !ui.prompt.value))
       return setMode(modes[(modes.indexOf(ui.mode) + 1) % modes.length]);
     if (ui.screen === "onboarding") {

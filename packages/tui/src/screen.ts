@@ -100,7 +100,8 @@ function stats(ui: Workspace, w: number) {
     : n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0) + "k" : String(n);
   const context = shown("context") && ctx ? fg("muted", "ctx ") + fg(threshold(percent / 100),
     (ctx.estimated ? "~" : "") + tokens(ctx.tokens) + "/" + tokens(ctx.window) + " " + (percent < 1 ? "<1" : percent) + "%") : "";
-  const model = shown("model") ? fg("muted", "model ") + clean(planner.model ?? labels[planner.cli]) + (planner.effort ? " · " + clean(planner.effort) : "") : "";
+  // A conversation has no title bar, so the footer says which model answers.
+  const model = shown("model") || ui.screen === "home" && ui.chat.length ? fg("muted", "model ") + clean(planner.model ?? labels[planner.cli]) + (planner.effort ? " · " + clean(planner.effort) : "") : "";
   const cost = chatCost(ui);
   const leading = [branch, context, model].filter(Boolean);
   const host = [...(shown("memory") ? ["Memory: " + Math.round(ui.rss / 1024 / 1024) + "MB"] : []), ...(ui.cpu === undefined || !shown("cpu") ? [] : ["CPU: " + Math.round(ui.cpu) + "%"])];
@@ -210,7 +211,7 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   const margin = cols >= 110 ? 2 : 1;
   const w = cols - 2 * margin;
   const padTop = rows >= 30 && ui.screen !== "logs";
-  const top = [...(padTop ? [""] : []), header(ui, w), rule(w)];
+  const top = [...(padTop ? [""] : []), ...(ui.screen === "home" && ui.chat.length ? [] : [header(ui, w), rule(w)])];
   const setup = ui.screen === "onboarding";
   const shell = ui.screen === "home";
   const helpText = hints(ui, w);
@@ -242,7 +243,7 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   if (transcript) {
     const last = ui.chat.at(-1)!;
     const queue = ui.queued.length ? " · " + ui.queued.length + " queued" : "";
-    if (last.pending && !error && !ui.engine.pending.length) footer[0] = fg("muted", "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10] + " Working…  Ctrl+C to stop" + queue);
+    if (last.pending && !error && !ui.engine.pending.length) footer.unshift(fg("muted", "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10] + " Working…  Esc to stop · Ctrl+S to redirect" + queue));
   }
   const height = rows - top.length - footer.length;
   ui.toolTop = top.length + 1;

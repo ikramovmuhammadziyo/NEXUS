@@ -1,5 +1,5 @@
 import type { ChatMessage } from "@nexus/storage";
-import { bg, clean, fg, fit, strong, wrap } from "./cells.ts";
+import { bg, clean, fg, fit, pad, strong, wrap } from "./cells.ts";
 import { renderTools, toolState, type ToolRange, type ToolView } from "./tools-view.ts";
 import { compact, duration, money } from "./widgets.ts";
 
@@ -8,7 +8,6 @@ export interface Component {
   invalidate(): void;
 }
 
-const spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 /** Completed turns stay stable between spinner ticks and editor redraws. */
 class MessageBlock implements Component {
@@ -24,16 +23,15 @@ class MessageBlock implements Component {
   render(width: number) {
     const turn = this.turn;
     return ["", ...turn.question.split("\n").flatMap((s) => wrap(clean(s), width - 4))
-      .map((s, i) => bg("surface", fg("teal", (i ? "  " : "› ") + s))), ""];
+      .map((s, i) => bg("surface", fg("teal", pad((i ? "  " : "› ") + s, width)))), ""];
   }
   header(width: number, now: number) {
     const turn = this.turn;
     const seat = clean(turn.agent) + (turn.effort && !clean(turn.agent).includes(turn.effort) ? " · " + clean(turn.effort) : "");
     const pending = turn.pending;
     const elapsed = pending && turn.startedAt !== undefined ? "  " + fg("muted", duration(Math.max(0, now - turn.startedAt))) : "";
-    const mark = pending ? fg("teal", spinner[Math.floor(now / 120) % spinner.length] + " ") : "";
     const tone = turn.failed ? "red" : "bright";
-    return [...this.render(width), mark + strong(fg(tone, "◆ " + seat)) + elapsed];
+    return [...this.render(width), strong(fg(tone, "◆ " + seat)) + elapsed];
   }
   footer() {
     const turn = this.turn;

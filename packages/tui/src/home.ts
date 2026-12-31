@@ -152,6 +152,7 @@ export function help(ui: Workspace, w: number) {
   return [heading("NEXUS CLI  ·  Commands"), "", ...list, "",
     rule(w), "Shift+Tab switches accept edits, plan mode and auto mode.",
     "Tab completes a command or @path. Shift+Enter or Ctrl+J inserts a line; ↑/↓ move between lines.",
+    "!command runs in your shell (!! keeps it from agents). Ctrl+S redirects, Ctrl+G editor, Ctrl+V image.",
     "Ctrl+R searches prompt history. Ctrl+C interrupts once; press twice to exit. Ctrl+D exits an empty prompt.",
     "Tool cards fold; ↑/↓ density lives in /settings (compact, balanced, detailed).",
     "The planner and all workers share /memory for this repository.",

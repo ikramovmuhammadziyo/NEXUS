@@ -7,7 +7,7 @@ export * from "./recovery.ts";
 export * from "./engine.ts";
 export * from "./rpc.ts";
 export { readLog } from "./log.ts";
-export { openRepo, inspectRepo, listWorktrees, previewDiff, git } from "./git.ts";
+export { openRepo, inspectRepo, listWorktrees, previewDiff, git, exclude } from "./git.ts";
 export { chatTurn, withoutPlanMark, askAside, checkChange, pickReviewer, type CheckKind } from "./ask.ts";
 export * from "./history.ts";
 export { checkHealth } from "./doctor.ts";

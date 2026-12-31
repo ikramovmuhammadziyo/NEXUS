@@ -154,7 +154,7 @@ esac
         assert b"expanded-only-1" not in stream and b"expanded-only-2" not in stream
         record("expanded")
         key("\x0f")
-        expect("Enter to expand")
+        expect("ctrl+o to expand")
         key("\x0f")
         expect("expanded-only-2")
         key("\x0f")

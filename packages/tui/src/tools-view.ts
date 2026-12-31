@@ -1,10 +1,12 @@
 import { isThinkingPart, type ThinkingPart, type ToolCall } from "@nexus/protocol";
 import { bg, clean, fg, fit, pad, strong, visibleWidth, wrap, type Tone } from "./cells.ts";
+import { summarizeOutput } from "@nexus/adapters";
 import { markdown } from "./markdown.ts";
 
 const spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 const compact = (call: ToolCall) => call.status === "completed" && !call.exitCode && ["Read", "Search", "Bash"].includes(call.kind);
 const muted = (s: string) => fg("dim", s);
+const shellRun = (call: ToolCall) => compact(call) && (call.kind === "Bash" || call.rawCommand !== undefined);
 const error = (item: ToolCall) => item.status === "failed" || !!item.exitCode;
 const editing = (item: ToolCall) => ["Edit", "Write", "Delete"].includes(item.kind);
 const split = (s?: string) => s ? s.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n") : [];
@@ -156,6 +158,15 @@ function paintSearch(text: string, colour: Tone, item: ToolCall) {
   return out.join("");
 }
 
+/** The one line that says it all: a read's size, a search's matches, a test run, or a single line of output. */
+function resultLine(item: ToolCall) {
+  if (item.kind === "Read") return item.output || item.lineCount != null ? countText(item.lineCount ?? source(item).fileLines) : "";
+  if (item.kind === "Search") return item.output || item.summary ? single(item.summary || summarizeOutput(item)) : "";
+  if (item.kind !== "Bash" || split(command(item)).length > 1) return "";
+  const summary = single(summarizeOutput(item));
+  return split(item.output?.trim()).length === 1 || summary.startsWith("✓") ? summary : "";
+}
+
 function files(item: ToolCall) {
   if (!item.changes?.length) return [item];
   return item.changes.map((file, index) => ({
@@ -196,8 +207,7 @@ export function renderTools(
       const elapsed = running ? (item.startedAt !== undefined ? now - item.startedAt : item.durationMs) : item.durationMs;
       const note = bad ? item.summary ?? (item.exitCode ? "exit " + item.exitCode : "failed") :
         running ? (elapsed != null ? formatDuration(elapsed) : "running") :
-        item.kind === "Read" && (item.output || item.lineCount != null) ? countText(item.lineCount ?? source(item).fileLines) :
-        item.kind === "Bash" && elapsed != null ? formatDuration(elapsed) : "";
+        "";
       const suffix = badge || (note ? "   " + fg(bad ? "red" : running ? "teal" : "dim", fit(single(note), Math.floor(width / 2))) : "");
       const room = Math.max(1, width - visibleWidth(suffix));
       const preview = formatPreviewLines(item, room, previewLimit);
@@ -208,6 +218,12 @@ export function renderTools(
       const rail = margin + "    " + fg(focused ? "teal" : "dim", "│ ");
       const railWidth = Math.max(8, w - visibleWidth(rail));
       const styledDiff = open && editing(item) && !!(item.diff ?? item.output);
+      const result = !open && !bad && !running && !editing(item) && density !== "compact" ? resultLine(item) : "";
+      if (result) {
+        const colour: Tone = result.startsWith("✓") ? "green" : "muted";
+        lines.push(margin + "    " + muted("└ ") + fg(colour, fit(result, railWidth)));
+        return;
+      }
       const data = open ? (styledDiff ? diffDetails(item, railWidth) : details(item, railWidth)) : preview.previewLines;
       for (const s of data) {
         if (styledDiff) lines.push(rail + s);
@@ -220,8 +236,13 @@ export function renderTools(
       const footer = margin + "    └ ";
       const clipped = visibleWidth(single(item.title)) > room || preview.previewLines.some((s) => s.endsWith("…"));
       if (open) lines.push(muted(footer + "click or Enter to collapse"));
-      else if (preview.hiddenLineCount || clipped)
-        lines.push(muted(footer + (preview.hiddenLineCount ? "… +" + countText(preview.hiddenLineCount) + "  " : "") + "(click or Enter to expand)"));
+      else {
+        const took = item.kind === "Bash" && !bad && !running && item.durationMs != null ? formatDuration(item.durationMs) : "";
+        if (preview.hiddenLineCount || clipped)
+          lines.push(muted(footer + (preview.hiddenLineCount ? "… +" + countText(preview.hiddenLineCount) + "  " : "") +
+            (took ? took + "  " : "") + "(click or Enter to expand)"));
+        else if (took) lines.push(muted(footer + took));
+      }
     });
   }
   function thinking(index: number, item: ThinkingPart) {
@@ -258,13 +279,21 @@ export function renderTools(
     }
     if (isThinkingPart(item)) { space(); thinking(i, item); continue; }
     let end = i;
-    if (compact(item)) while (end < parts.length && typeof parts[end] !== "string" && !isThinkingPart(parts[end] as ToolCall | ThinkingPart) &&
-      compact(parts[end] as ToolCall)) end++;
+    if (shellRun(item)) while (end < parts.length && typeof parts[end] !== "string" && !isThinkingPart(parts[end] as ToolCall | ThinkingPart) &&
+      shellRun(parts[end] as ToolCall)) end++;
     if (density !== "detailed" && end - i >= groupAt) {
       space();
       const calls = parts.slice(i, end) as ToolCall[];
       entry(prefix + "group:" + item.id, "  ", (open) => {
-        lines.push(fg("blue", "● Ran " + calls.length + " commands") + muted(open ? "  (click to collapse)" : "  (click or Enter to expand)"));
+        lines.push(fg("blue", "● Ran " + calls.length + " commands") + muted(open ? "  (ctrl+o to collapse)" : "  (ctrl+o to expand)"));
+        if (open || density === "compact") return;
+        // A short tree of what ran; the rows themselves appear when the group is opened.
+        const shown = calls.slice(0, calls.length > 5 ? 4 : 5);
+        const names = shown.map((c) => single(command(c)));
+        const column = Math.min(w - 22, Math.max(...names.map(visibleWidth)));
+        shown.forEach((c, at) => lines.push("    " + muted(at === calls.length - 1 ? "└─ " : "├─ ") + fg("green", "✓ ") +
+          pad(names[at], column) + (c.durationMs != null ? "   " + muted(formatDuration(c.durationMs)) : "")));
+        if (shown.length < calls.length) lines.push("    " + muted("└─ … +" + (calls.length - shown.length) + " more"));
       });
       if (view.expandedIds.has(prefix + "group:" + item.id)) calls.forEach((c) => row(c, true));
       else for (const c of calls) view.allToolIds.push(prefix + c.id);
