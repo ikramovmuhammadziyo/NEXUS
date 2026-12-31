@@ -221,6 +221,20 @@ Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kim
 - Local Uzbekistan payment options (Payme / Click / Uzcard / Humo) are coming soon.
 - Starring the repo and sharing it with other developers is also a great way to support the project.
 
+## Releasing
+
+Publishing to npm runs automatically in GitHub Actions when a version tag is pushed. The tag must match `version` in `package.json`, and the workflow typechecks, tests, builds, then publishes with npm Trusted Publishing (OIDC — no npm token is stored in the repository).
+
+```bash
+npm version 1.0.1 --no-git-tag-version   # bump package.json / package-lock.json
+git commit -am "Release 1.0.1"
+git push origin main
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+Users install or update with `npm install -g nexus-cli-agent@latest`.
+
 ## License
 
 Dual-licensed under either of:
