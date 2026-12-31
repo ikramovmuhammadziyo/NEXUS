@@ -40,7 +40,7 @@ beforeEach(() => {
   fake("codex", `case "$*" in --version) echo "codex 1.0.0";; "login status") test -f "$here/codex.key";; "login --with-api-key") cat > "$here/codex.key";; logout) rm -f "$here/codex.key";; esac`);
   fake("opencode", `case "$*" in --version) echo "2.0.0";; "auth list") echo "No authenticated integrations";; esac`);
   fake("qwen", `echo "1.0.0"`);
-  fake("pbcopy", `cat > "$here/clipboard"`);
+  for (const name of ["pbcopy", "wl-copy", "xclip", "clip"]) fake(name, `cat > "$here/clipboard"`);
   vi.stubEnv("PATH", bin + ":" + process.env.PATH);
   for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENROUTER_API_KEY"])
     vi.stubEnv(name, "");
