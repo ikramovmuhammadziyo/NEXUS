@@ -8,6 +8,7 @@
 [![Telegram](https://img.shields.io/badge/telegram-community-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/NexusCLI)
 [![npm](https://img.shields.io/badge/npm-coming_soon-CB3837?style=for-the-badge&logo=npm&logoColor=white)](#installation)
 [![Donate](https://img.shields.io/badge/donate-coming_soon-FF813F?style=for-the-badge&logo=buymeacoffee&logoColor=white)](#support)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3DA639?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE)
 
 </div>
 
@@ -207,3 +208,7 @@ Real work with `agy` (needs a Google login or `GEMINI_API_KEY`), `qwen` and `kim
 - Join the [Discord](https://discord.gg/NNCSsbnHX) or [Telegram](https://t.me/NexusCLI) community to ask questions, share feedback, and follow updates.
 - npm publishing and donation options are coming soon. Once `npm` and Buy Me a Coffee are set up, the badges at the top will link directly to them.
 - In the meantime, starring the repo and sharing it with other developers is a great way to support the project.
+
+## License
+
+Released under the [MIT License](LICENSE).
