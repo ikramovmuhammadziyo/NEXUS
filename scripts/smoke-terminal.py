@@ -51,7 +51,7 @@ def launch(base, cols, rows):
             shutil.copyfile(ROOT / "test/claude.models.json", base / "models.json")
             agents = ["claude", "codex", "agy", "opencode"]
             (base / "config.json").write_text(json.dumps({
-                "tui": {"mouseClickExpand": True},
+                "tui": {"fullscreen": False, "mouseClickExpand": True},
                 "enabledAgents": agents,
                 "planner": {"cli": "claude", "model": "claude-sonnet-5-6", "effort": "high"},
                 "roles": {
@@ -184,6 +184,21 @@ esac
         assert (repo / "README.md").read_text() == "unfinished edit\n"
         assert b"/goal Hello" not in stream
         record("chat")
+        # Shift+Tab works with tool rows on screen; plan mode is read-only until "proceed".
+        key("\x1b[Z")
+        expect("plan mode (shift+tab)")
+        key("Plan the login\r")
+        expect("Plan ready")
+        record("proceed")
+        key("\r")
+        expect("Route added")
+        assert b"NEXUS_PLAN_READY" not in stream
+        key("\x1b[Z")
+        expect("plan mode (shift+tab)")
+        key("\x1b[Z")
+        expect("auto mode (shift+tab)")
+        key("\x1b[Z")
+        expect("accept edits on (shift+tab)")
         (repo / "new.txt").unlink()
         (repo / "README.md").write_text(original)
         (base / "chat-mode").unlink()
@@ -201,6 +216,8 @@ esac
             pump(.4)
             record(name)
             key("\x1b")
+        key("\x1b[Z")
+        expect("plan mode (shift+tab)")
         key("/goal Build full-stack user auth with API endpoints, login UI, and integration tests\r")
         expect("Yes, run 4")
         assert not (base / "codex.ready").exists(), "workers started during planning"
@@ -318,14 +335,16 @@ esac
         pump(.08)
         assert child.returncode == 0
         assert before == termios.tcgetattr(slave), "terminal mode changed"
-        assert b"\x1b[?1049h" not in stream and b"\x1b[?1049l" not in stream
-        for mode in [1000, 1006]:
+        # The swarm run is inline with clickable tools; a default run takes the whole screen.
+        screens = stream.count(b"\x1b[?1049h")
+        assert screens == stream.count(b"\x1b[?1049l") and bool(screens) != opts.swarm
+        for mode in [1000, 1002, 1006]:
             opened = stream.count(f"\x1b[?{mode}h".encode())
             assert opened == stream.count(f"\x1b[?{mode}l".encode())
-            assert bool(opened) == opts.swarm
+            assert bool(opened) == (mode != 1002 or not opts.swarm)
         assert stream.count(b"\x1b[?2026h") > 0
         assert stream.count(b"\x1b[?2026l") == stream.count(b"\x1b[?2026h") + stream.count(b"\x1b[?2004l")
-        assert stream.rstrip(b"\r\n").endswith(b"\x1b[?25h"), "terminal not restored"
+        assert stream.rstrip(b"\r\n").removesuffix(b"\x1b[?1049l").endswith(b"\x1b[?25h"), "terminal not restored"
         assert not git("status", "--porcelain").stdout, "modified repository"
         print(f"PASS {cols}x{rows} → 96x28. Restored terminal, clean repository.", flush=True)
     finally:

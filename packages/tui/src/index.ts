@@ -19,6 +19,8 @@ import { agentIds, clamp, Ring, roles, selectedTask, slashMatches, workspace, ty
 import { terminal, type Press } from "./terminal.ts";
 import { render } from "./screen.ts";
 import { everyday } from "./everyday.ts";
+import { copyText } from "./selection.ts";
+import { withoutPlanMark } from "@nexus/core";
 import { compactLabel, compactNotice, mcpKey, modeHelp, modes, parseCompact, pluginsKey, skillsKey } from "./tools.ts";
 
 export { routeRoles };
@@ -41,6 +43,8 @@ export interface TuiOptions {
 export async function runTui(options: TuiOptions) {
   const { root, branch, configPath, dataDir, store, config, engine } = options;
   const ui = workspace(root, branch, configPath, config);
+  // A plain message must be able to do work, so a session starts in accept edits; Shift+Tab changes it.
+  ui.mode = config.mode === "auto" ? "auto" : "accept";
   ui.persistent = engine.persistent;
   ui.warnings = options.warnings ?? [];
   ui.remote = redact(await git(root, "remote", "get-url", "origin").catch(() => ""));
@@ -59,7 +63,8 @@ export async function runTui(options: TuiOptions) {
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
   const pending = new Set<Promise<void>>();
-  const term = terminal((w, h) => render(ui, w, h), handle, close, ui.config.tui.mouseClickExpand);
+  const { fullscreen, mouseClickExpand } = ui.config.tui;
+  const term = terminal((w, h) => render(ui, w, h), handle, close, fullscreen || mouseClickExpand, fullscreen);
   function task(job: Promise<unknown>) {
     const wrapped = job.then(() => {}, showError).finally(() => { pending.delete(wrapped); term.request(); });
     pending.add(wrapped);
@@ -377,8 +382,9 @@ export async function runTui(options: TuiOptions) {
     const positions = new Map<string, number>();
     open("home");
     ui.toolFocus = ui.toolAnchor = undefined;
+    let planned = false;
     try {
-      const reply = await chatTurn(text, prior, root, structuredClone(ui.config), store, controller.signal,
+      const reply = await chatTurn(text, prior, root, { ...structuredClone(ui.config), mode: ui.mode }, store, controller.signal,
         (chunk) => {
           turn.reply += chunk;
           if (typeof parts.at(-1) === "string") parts[parts.length - 1] += chunk;
@@ -391,6 +397,7 @@ export async function runTui(options: TuiOptions) {
             parts[i] = call;
             term.request();
           },
+          planReady: () => { planned = true; },
           switched: (from, to) => {
             turn.agent = to;
             parts.length = 0;
@@ -400,6 +407,11 @@ export async function runTui(options: TuiOptions) {
             term.request();
           },
         });
+      // The marker only tells NEXUS to offer "proceed"; it is not part of the answer.
+      if (planned) {
+        turn.reply = withoutPlanMark(turn.reply);
+        for (const [i, part] of parts.entries()) if (typeof part === "string") parts[i] = withoutPlanMark(part);
+      }
       if (reply && !turn.reply.trim().endsWith(reply)) parts.push(reply);
       turn.reply = reply || turn.reply || "Agent finished without a text reply.";
     } catch (error) {
@@ -418,7 +430,22 @@ export async function runTui(options: TuiOptions) {
       store.saveTurn(root, id, turn, seq);
       refreshUsage();
       if (!closed && !controller.signal.aborted && ui.queued.length) task(chat(ui.queued.shift()!));
+      else if (!closed && planned && !turn.failed && ui.mode === "plan") offerToProceed();
     }
+  }
+
+  /** As in Claude Code: proceed with the plan, or say what should change. */
+  function offerToProceed() {
+    if (ui.prompt.value || ui.dialog) { ui.notice = "Plan ready · Shift+Tab to leave plan mode, then say go"; return; }
+    const options = ["Yes, proceed (accept edits)", "Yes, proceed in auto mode", "No, keep planning"];
+    openDialog(ui, "Plan ready — proceed?", (choice) => {
+      if (choice === options[2] || !choice) return;
+      // Anything typed instead of an option is feedback on the plan, still in plan mode.
+      if (!options.includes(choice)) return task(chat(choice));
+      setMode(choice === options[0] ? "accept" : "auto");
+      task(chat("Proceed with the plan above. Reply in the same language as before."));
+    }, options, "", true, "Or type what should change and press Enter.");
+    ui.dialog!.placeholder = "Change the plan…";
   }
 
   function command(text: string) {
@@ -603,8 +630,13 @@ export async function runTui(options: TuiOptions) {
   }
 
   function keypress(key: Press) {
+    if (key.copy !== undefined) {
+      const text = key.copy;
+      task(copyText(text).then(() => { ui.notice = `Copied ${text.split("\n").length} line(s)`; }));
+      return;
+    }
     if (key.clickRow !== undefined) {
-      if (ui.config.tui.mouseClickExpand && ui.screen === "home" && !ui.dialog && !ui.engine.pending.length)
+      if ((ui.config.tui.fullscreen || ui.config.tui.mouseClickExpand) && ui.screen === "home" && !ui.dialog && !ui.engine.pending.length)
         toolKey(ui, key);
       return;
     }
@@ -645,7 +677,8 @@ export async function runTui(options: TuiOptions) {
     if (ui.screen === "home" && ui.chat.length && key.ctrl && key.name === "o" && !ui.config.keys["ctrl+o"] && !key.paste)
       return void toolKey(ui, key);
     if (ui.screen === "home" && ui.chat.length && !ui.prompt.value && !key.paste) {
-      if (!key.ctrl && toolKey(ui, key)) return;
+      // Shift+Tab always switches the mode; Tab alone walks the tool rows.
+      if (!key.ctrl && !(key.name === "tab" && key.shift) && toolKey(ui, key)) return;
       if (key.name === "escape" && ui.queued.length) { ui.prompt.set(ui.queued.pop()!); return; }
       if (key.name === "escape" && chatting) { chatting.abort(); return; }
     }

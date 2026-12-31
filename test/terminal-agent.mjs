@@ -43,7 +43,15 @@ else if (cli === "claude" && existsSync(join(home, "chat-mode"))) {
   assert(!args.includes("--json-schema"));
   const prompt = input();
   assert.match(readFileSync("README.md", "utf8"), /unfinished edit/);
-  if (prompt.endsWith("Follow up")) {
+  if (prompt.includes("User:\nPlan the login")) {
+    assert.match(prompt, /Plan mode is on/);
+    assert.equal(args[args.indexOf("--tools") + 1], "Read,Glob,Grep");
+    done("Step one: add the route\nNEXUS_PLAN_READY");
+  } else if (prompt.includes("User:\nProceed with the plan above.")) {
+    assert.match(prompt, /Step one/);
+    assert.equal(args[args.indexOf("--permission-mode") + 1], "acceptEdits");
+    done("Route added");
+  } else if (prompt.endsWith("Follow up")) {
     assert.match(prompt, /First response/);
     file("new.txt", "edited in chat");
     done(["Transcript start", ...Array.from({length: 54}, (_, i) => "Line " + i), "Followup complete"].join("\n"));

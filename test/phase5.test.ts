@@ -276,6 +276,24 @@ test("autocompact sizes and MCP server lines are parsed strictly", () => {
   expect(() => serverEntry("API_KEY=sk-123 npx x")).toThrow("env:VARIABLE_NAME");
 });
 
+test("plan mode makes a chat turn read-only and reports a plan that waits for approval", async () => {
+  const config = Config.parse({ enabledAgents: ["claude"] });
+  const roles: boolean[] = [], prompts: string[] = [];
+  const claudeFake = agent("claude", () => `printf '%s\\n' '{"ok":true,"text":"1. Edit a.ts\\nNEXUS_PLAN_READY"}'`, prompts);
+  const extra = (planned: () => void) => ({ planReady: planned, adapters: { claude: { ...claudeFake,
+    command: (request: Parameters<typeof claudeFake.command>[0]) => { roles.push(!!request.role.readOnly); return claudeFake.command(request); } } } });
+  const turn = (mode: "plan" | "accept", planned: () => void) => chatTurn("add login", "", repo, { ...config, mode }, store,
+    new AbortController().signal, () => {}, extra(planned));
+
+  let ready = 0;
+  expect(await turn("plan", () => ready++)).toBe("1. Edit a.ts");
+  expect(await turn("accept", () => ready++)).toBe("1. Edit a.ts");
+  expect(roles).toEqual([true, false]);
+  expect(ready).toBe(1);
+  expect(prompts[0]).toContain("Plan mode is on");
+  expect(prompts[1]).not.toContain("Plan mode is on");
+});
+
 test("shift+tab, feedback on a plan, and the new commands work from the keyboard", async () => {
   const configPath = join(dir, "config.json");
   const config = Config.parse({ llamaEndpoint: "http://127.0.0.1:9", enabledAgents: ["claude"] });
@@ -299,10 +317,12 @@ test("shift+tab, feedback on a plan, and the new commands work from the keyboard
     await press("\x1b[B");
     await press("\r"); // the second answer: auto mode for these workers
     expect(sent.at(-1)).toMatchObject({ type: "start", goal: "ship it", config: { mode: "auto" } });
-    await press("\x1b[Z");
-    await shows("accept edits on");
-    await press("\x1b[Z");
-    await shows("auto mode");
+    // A session starts in accept edits.
+    for (const mode of ["plan mode", "auto mode", "accept edits on"]) {
+      screen = "";
+      await press("\x1b[Z");
+      await shows(mode);
+    }
 
     await type("/autocompact 200k\r");
     expect(saved().autoCompact).toBe(200_000);

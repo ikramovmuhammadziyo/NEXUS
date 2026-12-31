@@ -150,7 +150,7 @@ export function help(ui: Workspace, w: number) {
     ? commands.slice(0, half).map((c, i) => "  " + pad(cell(c), Math.floor(w / 2)) + (commands[half + i] ? cell(commands[half + i]) : ""))
     : commands.map(([name, args, text]) => "  " + fg("teal", pad("/" + name, 18)) + pad(args, 19) + text);
   return [heading("NEXUS CLI  ·  Commands"), "", ...list, "",
-    rule(w), "Shift+Tab switches plan mode, accept edits and auto mode.",
+    rule(w), "Shift+Tab switches accept edits, plan mode and auto mode.",
     "Tab completes a command or @path. Shift+Enter or Ctrl+J inserts a line.",
     "Ctrl+C interrupts once. Press twice to exit. Ctrl+D exits an empty prompt.",
     "The planner and all workers share /memory for this repository.",

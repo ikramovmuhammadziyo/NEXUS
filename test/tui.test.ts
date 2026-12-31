@@ -3,7 +3,8 @@ import { expect, test } from "vitest";
 import { Config } from "@nexus/protocol";
 import { differential, render, visibleWidth, workspace } from "@nexus/tui";
 import { deliberate } from "../packages/tui/src/edit.ts";
-import { mouseInput } from "../packages/tui/src/terminal.ts";
+import { enterScreen, leaveScreen, mouseInput } from "../packages/tui/src/terminal.ts";
+import { highlight, selectionText } from "../packages/tui/src/selection.ts";
 
 test("wheel reports stay separate from actual arrow keys, pasted data and Unicode", () => {
   const keys: Buffer[] = [], scroll: number[] = [];
@@ -97,10 +98,34 @@ test("native scrollback appends new rows and preserves untouched wide rows", () 
   const diff = differential({lines:[...lines,"z"]}, {lines}, true, 3);
   expect(diff).toContain("\n");
   expect(diff).not.toContain("O‘zbekcha");
-  const ui = workspace("/demo","main","config",Config.parse({}));
+  const ui = workspace("/demo","main","config",Config.parse({ tui: { fullscreen: false } }));
   ui.chat.push({agent:"claude",question:"🌍",pending:false,reply:("**Salom** 界 o‘zbekcha 👩‍💻 \x1b[31mOK\x1b[0m\n").repeat(50)});
   const frame = render(ui, 80, 24, true);
   expect(frame.lines.length).toBeGreaterThan(24);
   expect(frame.lines.every((s) => visibleWidth(s) <= 80)).toBe(true);
   expect(frame.lines.join("\n")).not.toContain("\x1b[31m");
+  ui.config.tui.fullscreen = true;
+  expect(render(ui, 80, 24, true).lines).toHaveLength(24);
+});
+
+test("dragging selects and copies screen text, and full screen uses the alternate screen", () => {
+  const drags: [number, number, boolean][] = [], clicks: number[] = [];
+  const mouse = mouseInput(() => {}, () => {}, (r) => clicks.push(r), (_from, to, done) => drags.push([to.row, to.col, done]));
+  mouse.feed(Buffer.from("\x1b[<0;3;1M\x1b[<32;6;2M\x1b[<0;6;2m\x1b[<0;4;4M\x1b[<0;4;4m"));
+  expect(drags).toEqual([[1, 5, false], [1, 5, true]]);
+  expect(clicks).toEqual([4]);
+
+  const lines = ["  \x1b[31msalom\x1b[0m dunyo   ", "  界 code        "];
+  expect(selectionText(lines, { row: 0, col: 2 }, { row: 0, col: 6 })).toBe("salom");
+  // Dragging upwards selects the same text, and the shared indentation is dropped.
+  expect(selectionText(lines, { row: 1, col: 8 }, { row: 0, col: 0 })).toBe("salom dunyo\n界 code");
+  const marked = highlight(lines, { row: 0, col: 2 }, { row: 0, col: 6 });
+  expect(marked[0]).toContain("\x1b[7msalom");
+  expect(marked[0]).toContain("\x1b[27m");
+  expect(stripVTControlCharacters(marked[0])).toBe(stripVTControlCharacters(lines[0]));
+  expect(marked[1]).toBe(lines[1]);
+
+  expect(enterScreen(true, true).startsWith("\x1b[?1049h")).toBe(true);
+  for (const code of ["\x1b[?1002l", "\x1b[?1006l", "\x1b[?1049l"]) expect(leaveScreen(true, true)).toContain(code);
+  expect(enterScreen(false, false)).not.toContain("1049");
 });

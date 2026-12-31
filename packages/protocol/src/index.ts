@@ -124,7 +124,8 @@ export const Config = z.object({
   // Spec `4: configurable auto-allow rules for safe reads inside the
   // cooperative PermissionBroker (tool names or ACP tool kinds).
   permissions: z.object({ autoAllowTools: z.array(z.string()).default([]) }).optional(),
-  tui: z.object({ mouseClickExpand: z.boolean().default(false) }).default({ mouseClickExpand: false }),
+  tui: z.object({ fullscreen: z.boolean().default(true), mouseClickExpand: z.boolean().default(false) })
+    .default({ fullscreen: true, mouseClickExpand: false }),
   theme: z.enum(["dark", "light", "mono"]).default("dark"),
   statusline: z.array(z.enum(["agents", "worktrees", "slots", "memory", "cpu", "usage"])).optional(),
   // The operator's own Ctrl+letter shortcuts for / commands. Ctrl+C and Ctrl+D keep their meaning.

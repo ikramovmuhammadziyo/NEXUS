@@ -12,6 +12,7 @@ import { CliName, type Config, type Plan, type RunRecord } from "@nexus/protocol
 import type { Store } from "@nexus/storage";
 import { bg, box, clean, fg, fit, pad, rule, spaces, strong, visibleWidth, wrap, wrapWords } from "./cells.ts";
 import { openDialog } from "./edit.ts";
+import { copyText } from "./selection.ts";
 import { clamp, commands, type Page, type Screen, type Workspace } from "./state.ts";
 import type { Press } from "./terminal.ts";
 
@@ -461,18 +462,8 @@ export function everyday(ctx: Context) {
   async function copy() {
     const text = screenText();
     if (!text) throw new Error("There is nothing on screen to copy");
-    const tools = process.platform === "darwin" ? [["pbcopy"]] : process.platform === "win32" ? [["clip"]] : [["wl-copy"], ["xclip", "-selection", "clipboard"]];
-    for (const [command, ...args] of tools) {
-      const done = await new Promise<boolean>((resolve) => {
-        const child = spawn(command, args, { stdio: ["pipe", "ignore", "ignore"] });
-        child.once("error", () => resolve(false));
-        child.once("exit", (code) => resolve(code === 0));
-        child.stdin.on("error", () => {});
-        child.stdin.end(text);
-      });
-      if (done) return void (ui.notice = `Copied ${text.split("\n").length} line(s)`);
-    }
-    throw new Error("No clipboard tool found (pbcopy, wl-copy, xclip or clip)");
+    await copyText(text);
+    ui.notice = `Copied ${text.split("\n").length} line(s)`;
   }
 
   function permissions() {
@@ -559,7 +550,7 @@ export function everyday(ctx: Context) {
           : (ui.error = "You have no shortcuts of your own"),
       },
       lines: [
-        "Built in:", "  Shift+Tab        switch plan / accept edits / auto", "  Tab              complete a command or @path",
+        "Built in:", "  Shift+Tab        switch accept edits / plan / auto", "  Tab              complete a command or @path",
         "  Shift+Enter      new line (also Ctrl+J)", "  Ctrl+C           interrupt; twice to exit", "  Ctrl+D           exit from an empty prompt",
         "  Ctrl+A / Ctrl+E  start / end of line", "  Ctrl+U / Ctrl+W  clear line / delete word", "  Ctrl+S           save settings", "",
         "Yours:", ...(bound.length ? bound.map(([k, v]) => "  " + pad(k, 17) + v) : ["  none — press A to add one"]),

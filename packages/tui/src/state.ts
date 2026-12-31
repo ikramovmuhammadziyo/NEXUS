@@ -98,6 +98,7 @@ export interface Dialog {
   title: string;
   help?: string;
   field: Editor;
+  placeholder?: string;
   options?: string[];
   custom?: boolean;
   /** The typed value is a credential: show dots. */

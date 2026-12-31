@@ -9,14 +9,22 @@ import { applyInCheckout, ensureWorktreeDirectory, exclude, git, gitNoHooks, ins
 import { liveProbe, nextStandIn, noProbe, noteLimit, readyAgents, spentAgents, standInRole, who, type AccountProbe, type ReadyAgents } from "./handover.ts";
 import { sharedMemory } from "./memory.ts";
 
+const PLAN_MARK = "NEXUS_PLAN_READY";
+export const withoutPlanMark = (text: string) => text.replace(/\s*NEXUS_PLAN_READY\s*$/, "");
+const PLAN_MODE = "Plan mode is on: do not create, change or delete files, and run nothing that changes the project or the system. " +
+  "Read what you need and answer. If your answer is a plan of changes waiting for approval, end it with a line containing only " + PLAN_MARK + ".";
+
 /** A normal conversation runs in the operator's checkout, including uncommitted files. */
 export async function chatTurn(message: string, history: string, root: string, config: Config, store: Store,
   signal: AbortSignal, stream: (chunk: string) => void, extra: {
     adapters?: Partial<Record<CliName, AgentAdapter>>; ready?: ReadyAgents; probe?: AccountProbe;
     switched?: (from: string, to: string) => void;
     tool?: (call: import("@nexus/protocol").ToolCall) => void;
+    /** In plan mode: the agent answered with a plan that waits for approval. */
+    planReady?: () => void;
   } = {}) {
-  const original = { ...config.planner, readOnly: false, autoApprove: false, allowedTools: undefined };
+  const planning = config.mode === "plan";
+  const original = { ...config.planner, readOnly: planning, autoApprove: false, allowedTools: undefined };
   let role: RoleConfig = original;
   if (config.enabledAgents && !config.enabledAgents.includes(role.cli)) throw new Error(role.cli + " is disabled");
   const spent = spentAgents(store);
@@ -34,10 +42,14 @@ export async function chatTurn(message: string, history: string, root: string, c
   if (spent.has(seatKey(role.cli, role.account))) await replace();
   for (;;) {
     signal.throwIfAborted();
+    // Kimi's print mode has no read-only setting, so plan mode cannot be promised there.
+    if (planning && role.cli === "kimi") throw new Error("kimi cannot run read-only. Leave plan mode with Shift+Tab or pick another planner in /model.");
     const request = {
-      cwd: root, role, signal, timeoutMs: config.taskTimeoutMs, dataDir: store.directory,
+      cwd: root, signal,
+      // ACP has no auto flag of its own: it asks, and auto mode says yes.
+      role: config.mode === "auto" && role.transport === "acp" ? { ...role, autoApprove: true } : role, timeoutMs: config.taskTimeoutMs, dataDir: store.directory,
       local: localProvider(role, config.llamaEndpoint), autoCompact: config.autoCompact, auto: config.mode === "auto",
-      prompt: [role.instructions, sharedMemory(store, root), "You are the user's coding assistant in their current project. Respond in their language. Answer questions directly. When asked to implement changes, edit the working files and verify your work. Preserve existing edits. Do not commit, stash or reset unless explicitly asked.",
+      prompt: [role.instructions, sharedMemory(store, root), "You are the user's coding assistant in their current project. Respond in their language. Answer questions directly. When asked to implement changes, edit the working files and verify your work. Preserve existing edits. Do not commit, stash or reset unless explicitly asked.", planning && PLAN_MODE,
         history && "Earlier conversation (context only):\n" + history, "User:\n" + message].filter(Boolean).join("\n\n"),
       onEvent(event: AgentEvent) {
         if (event.type === "tool") extra.tool?.(event.call ?? { id: randomUUID(), kind: "Tool", title: event.name, status: "completed" });
@@ -56,7 +68,8 @@ export async function chatTurn(message: string, history: string, root: string, c
         (config.handover ? " · No available replacement. Check /login and /agents." : " · Handover disabled in /settings limits."));
     }
     if (!result.ok) throw new Error(role.cli + ": " + redact(result.error ?? "Agent failed"));
-    const answer = redact(result.text.trim());
+    const text = redact(result.text.trim()), answer = withoutPlanMark(text);
+    if (planning && answer !== text) extra.planReady?.();
     if (answer) store.addMemory("manual", "chat", role.cli, message.slice(0, 160) + " → " + answer.slice(-420), root);
     return answer;
   }

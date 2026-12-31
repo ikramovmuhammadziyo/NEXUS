@@ -1,16 +1,21 @@
 import { emitKeypressEvents, type Key } from "node:readline";
 import { PassThrough } from "node:stream";
 import type { Frame } from "./cells.ts";
+import { highlight, selectionText, type Cell } from "./selection.ts";
 
 const enableMouse = "\x1b[?1000h\x1b[?1006h";
 const disableMouse = "\x1b[?1006l\x1b[?1000l";
-export const enterScreen = (mouse = false) => "\x1b[?25l\x1b[?7l\x1b[?2004h" + (mouse ? enableMouse : "") + "\r";
-export const leaveScreen = (mouse = false) => "\x1b[?2026l\x1b[0m" + (mouse ? disableMouse : "") + "\x1b[?2004l\x1b[?7h\x1b[?25h\r\n";
+// Full screen is the alternate screen, as editors use it: NEXUS covers the whole window and the shell
+// comes back on exit. 1002 adds the drag reports used to select and copy.
+export const enterScreen = (mouse = false, full = false) => (full ? "\x1b[?1049h\x1b[2J\x1b[H" : "") +
+  "\x1b[?25l\x1b[?7l\x1b[?2004h" + (mouse ? enableMouse : "") + (mouse && full ? "\x1b[?1002h" : "") + "\r";
+export const leaveScreen = (mouse = false, full = false) => "\x1b[?2026l\x1b[0m" + (mouse && full ? "\x1b[?1002l" : "") +
+  (mouse ? disableMouse : "") + "\x1b[?2004l\x1b[?7h\x1b[?25h" + (full ? "\x1b[?1049l" : "\r\n");
 
 export function restoreTerminal(input: Pick<NodeJS.ReadStream,"isTTY"|"setRawMode">, raw: boolean,
-  write: (bytes: string) => void, mouse: boolean) {
+  write: (bytes: string) => void, mouse: boolean, full = false) {
   try { if (input.isTTY) input.setRawMode(raw); }
-  finally { write(leaveScreen(mouse)); }
+  finally { write(leaveScreen(mouse, full)); }
 }
 
 /** Logical rows grow downwards. Only LF at the bottom pushes a row into native history. */
@@ -44,11 +49,12 @@ export function differential(frame: Frame, previous?: Frame, sync = true, height
   return sync ? "\x1b[?2026h" + body + "\x1b[?2026l" : body;
 }
 
-export interface Press extends Key { text?: string; paste?: boolean; wheel?: number; clickRow?: number }
+export interface Press extends Key { text?: string; paste?: boolean; wheel?: number; clickRow?: number; copy?: string }
 
 /** Separate SGR and legacy mouse packets before readline treats them as keyboard shortcuts. */
-export function mouseInput(write: (bytes: Buffer) => void, wheel: (delta: number) => void, click?: (row: number) => void) {
-  let down: string | undefined;
+export function mouseInput(write: (bytes: Buffer) => void, wheel: (delta: number) => void, click?: (row: number) => void,
+  drag?: (from: Cell, to: Cell, done: boolean) => void) {
+  let down: Cell | undefined, dragged = false;
   let held = "", pasting = false;
   let timeout: NodeJS.Timeout | undefined;
   function reset() { clearTimeout(timeout); held = ""; pasting = false; down = undefined; }
@@ -74,11 +80,18 @@ export function mouseInput(write: (bytes: Buffer) => void, wheel: (delta: number
       const legacy = !pasting && s.startsWith("\x1b[M") && s.length >= 6;
       if (sgr || legacy) {
         const button = (sgr ? Number(sgr[1]) : s.charCodeAt(3) - 32) & ~28;
-        if (sgr && sgr[1] === "0" && sgr[4] === "M") down = sgr[2] + "," + sgr[3];
-        else {
-          const match = sgr && sgr[1] === "0" && sgr[4] === "m" && down === sgr[2] + "," + sgr[3];
+        const at = sgr ? { row: Number(sgr[3]) - 1, col: Number(sgr[2]) - 1 } : undefined;
+        const moved = !!down && !!at && (at.row !== down.row || at.col !== down.col);
+        if (sgr && sgr[1] === "0" && sgr[4] === "M") { down = at; dragged = false; }
+        else if (sgr && button === 32 && sgr[4] === "M" && down) {
+          dragged ||= moved;
+          if (dragged) drag?.(down, at!, false);
+        } else {
+          if (sgr && sgr[1] === "0" && sgr[4] === "m" && down) {
+            if (moved || dragged) drag?.(down, at!, true);
+            else click?.(Number(sgr[3]));
+          }
           down = undefined;
-          if (match && sgr) click?.(Number(sgr[3]));
           if ((!sgr || sgr[4] === "M") && (button === 64 || button === 65)) wheel(button === 64 ? -3 : 3);
         }
         pos = esc + (sgr ? sgr[0].length : 6);
@@ -97,10 +110,12 @@ export function mouseInput(write: (bytes: Buffer) => void, wheel: (delta: number
 }
 
 export function terminal(draw: (width: number, height: number) => Frame, press: (key: Press) => void,
-  stop: (cause?: Error) => void, mouseEnabled = false) {
+  stop: (cause?: Error) => void, mouseEnabled = false, full = false) {
   const input = process.stdin, output = process.stdout;
   const wasRaw = input.isRaw;
   let previous: Frame | undefined;
+  let selection: { from: Cell; to: Cell } | undefined;
+  const unselect = () => { if (selection) { selection = undefined; request(); } };
   let timer: NodeJS.Timeout | undefined;
   let suspended = true, disposed = false, blocked = false;
   const sync = process.env.NEXUS_NO_SYNC_OUTPUT !== "1";
@@ -116,7 +131,8 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
     timer = undefined;
     if (suspended || disposed || blocked) return;
     try {
-      const frame = draw(output.columns || 80, output.rows || 24);
+      let frame = draw(output.columns || 80, output.rows || 24);
+      if (selection) frame = { ...frame, lines: highlight(frame.lines, selection.from, selection.to) };
       const change = differential(frame, previous, sync, output.rows || 24);
       previous = frame;
       if (change && !output.write(palette(change))) {
@@ -129,7 +145,7 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
     if (!suspended && !timer && !blocked && !disposed) timer = setTimeout(flush, 20);
   };
   const drained = () => { blocked = false; request(); };
-  const resize = () => { mouse.reset(); request(); };
+  const resize = () => { mouse.reset(); selection = undefined; request(); };
 
   const decoder = new PassThrough();
   // Node waits 500 ms after Esc by default; a key typed in that window would be read as Alt+key.
@@ -144,10 +160,18 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
         if (value) press({ paste: true, text: value });
       } else if (paste !== undefined) {
         if (paste.length < 200_000) paste += key.sequence ?? text ?? "";
-      } else if (!suspended && !disposed) press({ ...key, text });
+      } else if (!suspended && !disposed) { unselect(); press({ ...key, text }); }
     } catch (error) { stop(error as Error); }
   });
-  const mouse = mouseInput((bytes) => decoder.write(bytes), (wheel) => press({ wheel }), (clickRow) => press({ clickRow }));
+  const mouse = mouseInput((bytes) => decoder.write(bytes), (wheel) => { unselect(); press({ wheel }); },
+    (clickRow) => { unselect(); press({ clickRow }); },
+    // Inline, the terminal selects by itself. Full screen with mouse reports on, NEXUS has to.
+    full ? (from, to, done) => {
+      selection = { from, to };
+      const text = done && previous ? selectionText(previous.lines, from, to) : "";
+      if (text) press({ copy: text });
+      request();
+    } : undefined);
   const data = (chunk: Buffer) => { try { mouse.feed(chunk); } catch (error) { stop(error as Error); } };
   const terminate = () => stop();
   const interrupt = () => press({ name: "c", ctrl: true });
@@ -159,7 +183,7 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
     input.off("data", data);
     mouse.reset();
     input.pause();
-    restoreTerminal(input, !!wasRaw, (bytes) => { if (output.writable) output.write(bytes); }, mouseEnabled);
+    restoreTerminal(input, !!wasRaw, (bytes) => { if (output.writable) output.write(bytes); }, mouseEnabled, full);
   };
   const resume = () => {
     if (!suspended || disposed) return;
@@ -167,7 +191,7 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
     if (input.isTTY) input.setRawMode(true);
     input.on("data", data);
     input.resume();
-    output.write(enterScreen(mouseEnabled));
+    output.write(enterScreen(mouseEnabled, full));
     previous = undefined;
     flush();
   };

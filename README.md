@@ -50,9 +50,9 @@ Type a message and press Enter to talk to the agent selected under Planner in `/
 
 Use `/goal` explicitly for parallel work in isolated Git branches. Commit or stash your edits before starting that workflow. Type `/` to browse commands and `/help` for shortcuts.
 
-Tool calls start collapsed with at most two lines of preview. Three consecutive successful commands form a group. Press **Tab** or **Shift+Tab** at an empty chat prompt to focus a group or tool. **Enter** or **Space** toggles just that item. **Ctrl+O** expands or collapses all tools. Expanded items show up to 200 rows. **PgUp/PgDn** browses older messages. **↑/↓** recalls prompts.
+Tool calls start collapsed with at most two lines of preview. Three consecutive successful commands form a group. Press **Tab** at an empty chat prompt to focus a group or tool. **Enter** or **Space** toggles just that item. **Ctrl+O** expands or collapses all tools. Expanded items show up to 200 rows. **PgUp/PgDn** browses older messages. **↑/↓** recalls prompts.
 
-Chat uses the terminal’s normal scrollback. Drag to copy and scroll normally. For clickable tools and in-app wheel scrolling, merge `{"tui":{"mouseClickExpand":true}}` into `~/.config/nexus/config.json` and restart NEXUS. Shift+drag selects text in terminals that support that shortcut.
+NEXUS takes the whole terminal window, and your shell comes back when you exit (`/resume` reopens past chats). The mouse wheel or trackpad scrolls the chat, a click expands a tool, and dragging over text copies it to the clipboard (the part visible on screen). To keep the chat in the terminal’s own scrollback instead, merge `{"tui":{"fullscreen":false}}` into `~/.config/nexus/config.json` and restart; add `"mouseClickExpand":true` there for clickable tools.
 
 While a reply is streaming, Enter queues another message. Esc brings the last queued message back to the editor. With an empty queue, Esc interrupts the current reply. Ctrl+C stops the reply and clears queued messages. Providers receive queued messages in order on subsequent turns.
 
@@ -140,11 +140,15 @@ Service-specific commands of `claude` and `codex` (`/fast`, `/voice`, `/ide`, `/
 
 ## Modes (Shift+Tab)
 
-| Mode | What happens |
-|---|---|
-| `plan mode` (default) | Only the planner runs. Once a plan is ready: **1** run it (accept edits), **2** run it in auto mode, **3** change the plan: type what should change below and press `Enter`; the planner rebuilds it. |
-| `accept edits on` | The plan runs without asking (stops if verification finds warnings). Permissions are still requested for commands. |
-| `auto mode` | The plan runs without asking, and agents approve their own actions. |
+`Shift+Tab` cycles accept edits → plan mode → auto mode. The current mode is shown at the bottom. A session starts in accept edits (auto if `config.json` says `"mode":"auto"`).
+
+| Mode | Chat messages | `/goal` |
+|---|---|---|
+| `accept edits on` | The agent edits files; commands keep its normal permissions. | The plan runs without asking (stops if verification finds warnings). |
+| `plan mode` | The agent only reads and plans. When the plan is ready, NEXUS asks to proceed (accept edits or auto); or type what should change. | Only the planner runs. Once the plan is ready: **1** run it (accept edits), **2** run it in auto mode, **3** change the plan. |
+| `auto mode` | The agent approves its own commands. | The plan runs without asking. |
+
+Kimi's print mode has no read-only setting, so plan mode refuses to chat with it.
 
 Merging into `main` is always manual. In the plan, `←/→` selects a task, `E` edits it, and `M` swaps the agent.
 

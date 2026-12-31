@@ -106,7 +106,7 @@ function stats(ui: Workspace, w: number) {
   const compactChat = ui.screen === "home" && !!ui.chat.length;
   const pills = shown("usage") ? usagePill(ui, compactChat ? Math.max(0, w - 32) : Math.floor(w * .52)) : "";
   const right = pills ? (!compactChat && w > 139 ? fg("muted", "Usage: ") : "") + pills : "";
-  const mode = compactChat ? fg("teal", "Chat · PgUp/PgDn history") : modeTag(ui.mode);
+  const mode = modeTag(ui.mode);
   while (body.length && visibleWidth([mode, ...body].join(dot) + right) + 3 > w) body.pop();
   return sides(mode + (body.length ? dot + fg("muted", body.join("  ·  ")) : ""), right, w);
 }
@@ -157,7 +157,7 @@ function editOverlay(ui: Workspace, w: number, h: number) {
   const list = values.map((s, i) => selected(pad((i === dialog.index ? "› " : "  ") + clean(s), width - 4), i === dialog.index));
   const rows = [
     ...(dialog.help ? wrapWords(dialog.help, width - 4).map((s) => fg("muted", s)) : []),
-    ...input(dialog.secret ? masked(dialog.field) : dialog.field, width - 4, dialog.options ? "Search…" : "Enter a value…"),
+    ...input(dialog.secret ? masked(dialog.field) : dialog.field, width - 4, dialog.placeholder ?? (dialog.options ? "Search…" : "Enter a value…")),
     ...(values.length ? [rule(width - 4), ...viewport(list, Math.min(h - 10, 7, list.length), dialog.index)] : []),
     ...(ui.error ? [fg("red", clean(ui.error))] : []),
     "", "[Enter] Apply    [Esc] Cancel" + (dialog.custom ? "    [Tab] Use selection" : ""),
@@ -203,7 +203,7 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   const line = error ? fg("red", "! " + clean(error)) : ui.notice ? fg("teal", clean(ui.notice)) : "";
   const placeholder = ui.screen === "plan" && ui.choice === 2 ? "Tell the planner what to change, then press Enter" : ui.planning ? "Planning with " + labels[ui.config.planner.cli] + "…   Ctrl+C to cancel" :
     shell ? "Message your agent or type / for commands…" : "Type /goal, /status, /logs, /usage, or /merge…";
-  const hint = ui.chat.length ? (ui.config.tui.mouseClickExpand ? "click/Enter expand item · Shift+drag select text" :
+  const hint = ui.chat.length ? (ui.config.tui.fullscreen ? "click/Enter expand · drag to copy" : ui.config.tui.mouseClickExpand ? "click/Enter expand item · Shift+drag select text" :
     "Tab focus · Enter expand" + (ui.config.keys["ctrl+o"] ? "" : " · Ctrl+O all")) : "";
   const showHint = !!hint && shell && !ui.prompt.value && w >= visibleWidth(hint) + 18;
   const editor = input(ui.prompt, showHint ? w - visibleWidth(hint) - 1 : w, placeholder);
@@ -240,7 +240,7 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   if (ui.engine.pending.length) lines = overlay(lines, w, permission(ui, w, rows));
   const prefix = spaces(margin);
   if (popupRows.length || ui.dialog || ui.engine.pending.length) ui.toolRows = [];
-  const full = transcript && !ui.scroll && !popupRows.length && !ui.dialog && !ui.engine.pending.length;
+  const full = !ui.config.tui.fullscreen && transcript && !ui.scroll && !popupRows.length && !ui.dialog && !ui.engine.pending.length;
   if (full) lines = [...top, ...view, ...Array(Math.max(0, height - view.length)).fill(""), ...footer];
   const painted = frame(lines.map((s) => prefix + fit(s, w)), cols, full ? Math.max(rows, lines.length) : rows, colors);
   painted.height = rows;

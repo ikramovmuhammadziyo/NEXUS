@@ -8,12 +8,12 @@ import { heading, selected, shortPath } from "./widgets.ts";
 
 /* Modes (Shift+Tab) */
 
-export const modes: Mode[] = ["plan", "accept", "auto"];
+export const modes: Mode[] = ["accept", "plan", "auto"];
 export const modeName: Record<Mode, string> = { plan: "plan mode", accept: "accept edits on", auto: "auto mode" };
 export const modeHelp: Record<Mode, string> = {
-  plan: "plan mode: nothing runs until you approve the plan",
-  accept: "Plans run at once. Agents use their normal command permissions.",
-  auto: "Plans run at once. Workers can approve their own commands.",
+  plan: "Plan mode: agents only read and plan. Nothing changes until you proceed.",
+  accept: "Accept edits: agents edit files. /goal plans run at once.",
+  auto: "Auto mode: agents approve their own commands. /goal plans run at once.",
 };
 export const modeTag = (mode: Mode) => fg(mode === "plan" ? "teal" : mode === "accept" ? "green" : "amber",
   (mode === "plan" ? "‖ " : "▸▸ ") + modeName[mode] + " (shift+tab)");
