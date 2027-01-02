@@ -8,6 +8,7 @@ import { settingsMenuKey } from "../packages/tui/src/mapping.ts";
 import { settingsChoices, settingsPanel } from "../packages/tui/src/settings.ts";
 import { enterScreen, leaveScreen, mouseInput } from "../packages/tui/src/terminal.ts";
 import { highlight, selectionText } from "../packages/tui/src/selection.ts";
+import { windowTitle } from "../packages/tui/src/screen.ts";
 
 test("wheel reports stay separate from actual arrow keys, pasted data and Unicode", () => {
   const keys: Buffer[] = [], scroll: number[] = [];
@@ -78,11 +79,28 @@ test("settings picker opens sub-screens and cycles simple options at once", () =
   expect(ui.config.theme).toBe("light");
   expect(notices.at(-1)).toBe("Theme light");
 
+  pick("hideThinking");
+  press("return");
+  expect(ui.config.tui.hideThinking).toBe(true);
+  pick("quietStartup");
+  press("space");
+  expect(ui.config.tui.quietStartup).toBe(true);
+  pick("autocompleteRows");
+  press("left");
+  expect(ui.config.tui.autocompleteRows).toBe(6);
+  expect(settingsChoices(ui).some((item) => item.id === "wheelRows")).toBe(false);
+
   pick("density");
   press("right");
   expect(ui.config.tui.toolDensity).toBe("compact");
   expect(notices.at(-1)).toBe("Tool call density compact");
 
+  expect(ui.config.tui.fullscreen).toBe(false);
+  expect(ui.config.tui.mouseClickExpand).toBe(false);
+  pick("tui");
+  press("return");
+  expect(ui.config.tui.fullscreen).toBe(true);
+  expect(settingsChoices(ui).some((item) => item.id === "click")).toBe(false);
   pick("tui");
   press("return");
   expect(ui.config.tui.fullscreen).toBe(false);
@@ -90,6 +108,9 @@ test("settings picker opens sub-screens and cycles simple options at once", () =
   pick("click");
   press("return");
   expect(ui.config.tui.mouseClickExpand).toBe(true);
+  pick("wheelRows");
+  press("right");
+  expect(ui.config.tui.wheelRows).toBe(4);
 
   pick("compact");
   press("return");
@@ -229,4 +250,23 @@ test("a multi-line editor moves vertically and returns false at the edges", () =
   expect(editor.moveVertical(1)).toBe(true);
   expect(editor.cursor).toBe(12);
   expect(editor.moveVertical(1)).toBe(false);
+});
+
+test("the terminal tab is named after the session and the project", () => {
+  const ui = workspace("/Users/me/Nexus Cli", "main", "config", Config.parse({}));
+  expect(windowTitle(ui)).toBe("NEXUS | Nexus Cli");
+  ui.chat.push({ agent: "shell", question: "!ls", reply: "", pending: false });
+  ui.chat.push({ agent: "claude", question: "Loginni\ntuzat \x1b]0;hack\x07 " + "x".repeat(80), reply: "", pending: true });
+  const title = windowTitle(ui);
+  expect(title.startsWith("✳ Loginni tuzat")).toBe(true);
+  expect(title.endsWith("… | Nexus Cli")).toBe(true);
+  // What the operator typed cannot close the title and run other escape sequences.
+  expect(title).not.toMatch(/[\x00-\x1f\x7f]/);
+  expect(render(ui, 80, 24, false).title).toBe(title);
+  ui.engine = { ...ui.engine, run: { goal: "Ship the API" } as any };
+  ui.screen = "merge";
+  expect(windowTitle(ui)).toContain("Ship the API | Nexus Cli");
+  ui.screen = "home";
+  expect(windowTitle(ui)).toBe(title);
+  expect(leaveScreen()).toContain("\x1b]0;\x07");
 });

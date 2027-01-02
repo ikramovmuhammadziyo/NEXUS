@@ -21,7 +21,7 @@ test("old chat handoffs migrate only once and stay visibly partial", () => {
   first.addMemory("manual", "chat", "codex", "Hello → Salom", "/a");
   first.addMemory("manual", "chat", "claude", "Other → Isolated", "/b");
   const version = Number(first.db.prepare("PRAGMA user_version").get()!.user_version);
-  first.db.exec(`DROP TABLE turns; DROP TABLE chats; PRAGMA user_version=${version - 1}`);
+  first.db.exec(`DROP TABLE turns; DROP TABLE chats; PRAGMA user_version=${version - 2}`);
   first.close();
   const migrated = new Store(path);
   const [session] = migrated.chats("/a");

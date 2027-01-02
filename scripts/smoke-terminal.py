@@ -336,13 +336,13 @@ esac
         pump(.08)
         assert child.returncode == 0
         assert before == termios.tcgetattr(slave), "terminal mode changed"
-        # The swarm run is inline with clickable tools; a default run takes the whole screen.
+        # The swarm run is inline with clickable tools; the default uses native scrollback.
         screens = stream.count(b"\x1b[?1049h")
-        assert screens == stream.count(b"\x1b[?1049l") and bool(screens) != opts.swarm
+        assert screens == stream.count(b"\x1b[?1049l") == 0
         for mode in [1000, 1002, 1006]:
             opened = stream.count(f"\x1b[?{mode}h".encode())
             assert opened == stream.count(f"\x1b[?{mode}l".encode())
-            assert bool(opened) == (mode != 1002 or not opts.swarm)
+            assert bool(opened) == (mode != 1002 and opts.swarm)
         assert stream.count(b"\x1b[?2026h") > 0
         assert stream.count(b"\x1b[?2026l") == stream.count(b"\x1b[?2026h") + stream.count(b"\x1b[?2004l")
         assert stream.rstrip(b"\r\n").removesuffix(b"\x1b[?1049l").endswith(b"\x1b[?25h"), "terminal not restored"

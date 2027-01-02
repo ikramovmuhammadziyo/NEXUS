@@ -74,7 +74,10 @@ INSERT INTO chats(id,root,title,updated)
 INSERT INTO turns(chat,body)
   SELECT c.id,json_object('question',CASE WHEN instr(m.content,' → ') THEN substr(m.content,1,instr(m.content,' → ')-1) ELSE 'Earlier note' END,
     'agent',m.author,'reply',CASE WHEN instr(m.content,' → ') THEN substr(m.content,instr(m.content,' → ')+3) ELSE m.content END,'pending',0)
-  FROM memory m JOIN chats c ON c.root=m.repo_root WHERE m.run_id='manual' AND m.task_id='chat' ORDER BY m.id;`];
+  FROM memory m JOIN chats c ON c.root=m.repo_root WHERE m.run_id='manual' AND m.task_id='chat' ORDER BY m.id;`,
+`ALTER TABLE chats ADD COLUMN parent TEXT REFERENCES chats(id) ON DELETE SET NULL;
+ALTER TABLE chats ADD COLUMN fork_turn INTEGER;
+CREATE INDEX chat_parent ON chats(parent);`];
 
 export function migrate(db: DatabaseSync) {
   db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");

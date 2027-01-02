@@ -9,7 +9,9 @@ const disableMouse = "\x1b[?1006l\x1b[?1000l";
 // comes back on exit. 1002 adds the drag reports used to select and copy.
 export const enterScreen = (mouse = false, full = false) => (full ? "\x1b[?1049h\x1b[2J\x1b[H" : "") +
   "\x1b[?25l\x1b[?7l\x1b[?2004h" + (mouse ? enableMouse : "") + (mouse && full ? "\x1b[?1002h" : "") + "\r";
-export const leaveScreen = (mouse = false, full = false) => "\x1b[?2026l\x1b[0m" + (mouse && full ? "\x1b[?1002l" : "") +
+/** The name on the terminal's tab. An empty one gives the tab back to the shell. */
+export const tabTitle = (title: string) => "\x1b]0;" + title + "\x07";
+export const leaveScreen = (mouse = false, full = false) => tabTitle("") + "\x1b[?2026l\x1b[0m" + (mouse && full ? "\x1b[?1002l" : "") +
   (mouse ? disableMouse : "") + "\x1b[?2004l\x1b[?7h\x1b[?25h" + (full ? "\x1b[?1049l" : "\r\n");
 
 export function restoreTerminal(input: Pick<NodeJS.ReadStream,"isTTY"|"setRawMode">, raw: boolean,
@@ -114,6 +116,7 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
   const input = process.stdin, output = process.stdout;
   const wasRaw = input.isRaw;
   let previous: Frame | undefined;
+  let titled: string | undefined;
   let selection: { from: Cell; to: Cell } | undefined;
   const unselect = () => { if (selection) { selection = undefined; request(); } };
   let timer: NodeJS.Timeout | undefined;
@@ -135,7 +138,8 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
       if (selection) frame = { ...frame, lines: highlight(frame.lines, selection.from, selection.to) };
       const change = differential(frame, previous, sync, output.rows || 24);
       previous = frame;
-      if (change && !output.write(palette(change))) {
+      const name = frame.title !== undefined && frame.title !== titled ? tabTitle(titled = frame.title) : "";
+      if ((change || name) && !output.write(name + palette(change))) {
         blocked = true;
         output.once("drain", drained);
       }
@@ -193,6 +197,7 @@ export function terminal(draw: (width: number, height: number) => Frame, press: 
     input.resume();
     output.write(enterScreen(mouseEnabled, full));
     previous = undefined;
+    titled = undefined;
     flush();
   };
   /** Gives the terminal to another program; a Ctrl+C typed there is meant for it, not for NEXUS. */

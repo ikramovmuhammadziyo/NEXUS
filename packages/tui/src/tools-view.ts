@@ -179,7 +179,7 @@ function files(item: ToolCall) {
 
 export function renderTools(
   parts: (string | ToolCall | ThinkingPart)[], w: number, view: ToolView, now: number,
-  failed = false, prefix = "", offset = 0, density: "compact" | "balanced" | "detailed" = "balanced",
+  failed = false, prefix = "", offset = 0, density: "compact" | "balanced" | "detailed" = "balanced", hideThinking = false,
 ) {
   const lines: string[] = [];
   const previewLimit = density === "compact" ? 0 : density === "detailed" ? 4 : 2;
@@ -277,7 +277,10 @@ export function renderTools(
         lines.push("  " + (failed && i === parts.length - 1 ? fg("red", line) : line));
       continue;
     }
-    if (isThinkingPart(item)) { space(); thinking(i, item); continue; }
+    if (isThinkingPart(item)) {
+      if (!hideThinking) { space(); thinking(i, item); }
+      continue;
+    }
     let end = i;
     if (shellRun(item)) while (end < parts.length && typeof parts[end] !== "string" && !isThinkingPart(parts[end] as ToolCall | ThinkingPart) &&
       shellRun(parts[end] as ToolCall)) end++;

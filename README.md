@@ -17,6 +17,10 @@ A local terminal application that splits a single goal into tasks and runs them 
 
 ![Plan](docs/screenshots/plan.png)
 
+## Desktop chat
+
+After [building the native app](apps/README.md), launch it with `npm run desktop`. Choose a trusted project to ask a question in plan mode. The native macOS and Windows apps have a searchable sidebar of that project's conversations, separate message turns, planner/model display and an embedded HTML **Reports** view. Desktop and terminal share the same local session database, so a conversation opened in the app can be continued with `/resume`.
+
 ## Installation
 
 Requires Node.js 22.19+ and Git, plus at least one agent CLI.
@@ -54,7 +58,7 @@ Chat turns show a folded **Thinking** block when the agent reasons (providers th
 
 Tool calls start collapsed and show a kind icon, status colour and live elapsed time while running. A read shows its line count and a search its match count. Consecutive shell commands are listed under one "Ran N commands" heading. Preview lines depend on **Tool call density** in `/settings`: `compact` (group two or more commands, no previews), `balanced` (two-line previews, groups of three), or `detailed` (four-line previews, no grouping). Failed command output shows the last lines. Press **Tab** at an empty chat prompt to focus a group or tool. **Enter** or **Space** toggles just that item. **Ctrl+O** expands or collapses all tools. Expanded diffs show hunk headers and line numbers; search matches are highlighted. Expanded items show up to 200 rows. **PgUp/PgDn** browses older messages. **↑/↓** recalls prompts.
 
-NEXUS takes the whole terminal window, and your shell comes back when you exit (`/resume` reopens past chats). The mouse wheel or trackpad scrolls the chat, a click expands a tool, and dragging over text copies it to the clipboard (the part visible on screen). To keep the chat in the terminal’s own scrollback instead, merge `{"tui":{"fullscreen":false}}` into `~/.config/nexus/config.json` and restart; add `"mouseClickExpand":true` there for clickable tools.
+NEXUS uses native terminal scrollback and drag-to-copy by default. To click individual tools, merge `{"tui":{"mouseClickExpand":true}}` into `~/.config/nexus/config.json` and restart. Hold Shift while dragging to select text in terminals that support mouse bypass. Set `tui.fullscreen` to true for a dedicated screen with internal scrolling.
 
 While a reply is streaming, Enter queues another message. Esc brings the last queued message back to the editor. With an empty queue, Esc interrupts the current reply. Ctrl+C stops the reply and clears queued messages. Providers receive queued messages in order on subsequent turns.
 
@@ -62,6 +66,9 @@ While a reply is streaming, Enter queues another message. Esc brings the last qu
 - **`Ctrl+S`** stops the running reply and sends what you typed, keeping what the agent had already done. The agents run headless, so a message cannot be added to a turn without stopping it.
 - **`Ctrl+G`** edits the message in `$VISUAL` / `$EDITOR`.
 - **`Ctrl+V`** saves the image on the clipboard into `.nexus-paste/` (kept out of git) and adds it to the message (macOS and Linux).
+- **`/voice`** turns dictation on: hold **`Space`**, speak, release, and the words appear in the prompt for you to check. `Enter` ends a recording early and `Esc` throws it away. The speech model runs on your computer and your audio never leaves it. The first `/voice` asks before downloading it (about 830 MB) into `~/.local/share/nexus/voice`. It needs `ffmpeg` on macOS (`brew install ffmpeg`) or `arecord` on Linux; Windows is not supported yet. Holding works through your keyboard's key repeat, so key repeat must be on.
+
+  Dictation uses [GigaAM Multilingual](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) by SberDevices (MIT), which covers 21 languages including Uzbek, English and Russian, [converted for sherpa-onnx](https://huggingface.co/Gramjr/GigaAM-Multilingual-v2-sherpa-onnx), and [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0).
 - **`/undo`** takes back the last message and returns it to the editor; files it changed stay as they are. **`/fork`** continues in a copy of the conversation. **`/compact`** replaces it with an agent's summary. The earlier conversation stays in `/resume` in all three.
 
 | | |
@@ -167,7 +174,9 @@ Merging into `main` is always manual. In the plan, `←/→` selects a task, `E`
 ## Side questions, reports, context
 
 - **`/btw question`** — a side question to the planner agent while work is in progress. It only reads, does not stop the work, and writes nothing to shared memory.
-- **`/export`** (or `nexus export [run-id]`) — who did what: model, effort, time, files, lines, tokens, limit handovers, and memory. HTML and Markdown, both saved in `~/.local/share/nexus/exports/`.
+- **`/export chat demo.html`** saves the current conversation as an offline, printable HTML report. Open it in a browser or [NEXUS Reports](apps/README.md). Use `/export chat demo.jsonl` for `/import`. Both formats omit private `!!` entries, tool blocks and thinking. Choose a new file name.
+- **`/export`** saves the open conversation as HTML under `~/.local/share/nexus/exports/` and offers to open it. With no conversation it exports the current or latest run.
+- **`/export <run_id>`** (or `nexus export [run-id]`) — who did what: model, effort, time, files, lines, tokens, limit handovers, and memory. HTML and Markdown, both saved in `~/.local/share/nexus/exports/`.
 - **`/autocompact 200k`** (`off`, `auto`) — when context reaches this size, the agent compacts it. `claude` and `codex` honor it, `opencode` only `off`; `qwen`, `agy`, and `kimi` keep their own settings.
 
 ## Shared MCP, skills, and plugins

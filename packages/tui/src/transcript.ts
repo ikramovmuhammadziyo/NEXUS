@@ -45,13 +45,13 @@ class MessageBlock implements Component {
     }
     return bits.length ? ["  " + fg("dim", bits.join("  ·  "))] : [];
   }
-  appendTo(lines: string[], width: number, view: ToolView, now: number, theme: string, density: string) {
+  appendTo(lines: string[], width: number, view: ToolView, now: number, theme: string, density: string, hideThinking: boolean) {
     let cached = this.cache;
     if (!cached || cached.width !== width || cached.theme !== theme || cached.density !== density) {
       const local = { ...toolState(), expandedIds: view.expandedIds, toolFocus: view.toolFocus };
       const rows = this.header(width, now);
       const body = renderTools(this.turn.parts?.length ? this.turn.parts : [this.turn.reply], width, local, now,
-        this.turn.failed, this.prefix, rows.length, density as "compact" | "balanced" | "detailed");
+        this.turn.failed, this.prefix, rows.length, density as "compact" | "balanced" | "detailed", hideThinking);
       cached = {
         width, theme, density, lines: [...rows, ...body, ...this.footer()],
         ranges: local.toolRows, order: local.toolOrder, all: local.allToolIds,
@@ -68,15 +68,15 @@ class MessageBlock implements Component {
 
 const blocks = new WeakMap<ChatMessage, MessageBlock>();
 export function renderTurn(turn: ChatMessage, index: number, lines: string[], width: number, view: ToolView, now: number, theme: string,
-  density: "compact" | "balanced" | "detailed" = "balanced") {
+  density: "compact" | "balanced" | "detailed" = "balanced", hideThinking = false) {
   const prefix = index + ":";
   let block = blocks.get(turn);
   if (!block || block.prefix !== prefix) {
     block = new MessageBlock(turn, prefix);
     blocks.set(turn, block);
   }
-  const key = JSON.stringify([density, view.toolFocus?.startsWith(prefix) ? view.toolFocus : null, ...[...view.expandedIds].filter((id) => id.startsWith(prefix))]);
+  const key = JSON.stringify([density, hideThinking, view.toolFocus?.startsWith(prefix) ? view.toolFocus : null, ...[...view.expandedIds].filter((id) => id.startsWith(prefix))]);
   if (turn.pending || block.signature !== key) block.invalidate();
   block.signature = key;
-  block.appendTo(lines, width, view, now, theme, density);
+  block.appendTo(lines, width, view, now, theme, density, hideThinking);
 }

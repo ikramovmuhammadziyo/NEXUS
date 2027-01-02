@@ -145,7 +145,7 @@ export function overlay(rows: string[], width: number, panel: string[], x?: numb
   return result;
 }
 
-export interface Frame { width?: number; height?: number; lines: string[]; cursor?: { row: number; column: number } }
+export interface Frame { width?: number; height?: number; lines: string[]; cursor?: { row: number; column: number }; title?: string }
 export function frame(rows: string[], width: number, height: number, colors: boolean): Frame {
   let cursor: Frame["cursor"];
   const base = code("bg", true) + code("ink");

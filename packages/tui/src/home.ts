@@ -44,7 +44,7 @@ export function home(ui: Workspace, w: number, h: number) {
     ui.toolRows = [];
     ui.toolOrder = [];
     ui.allToolIds = [];
-    for (const [index, turn] of ui.chat.entries()) renderTurn(turn, index, lines, w, ui, ui.now, ui.config.theme, ui.config.tui.toolDensity);
+    for (const [index, turn] of ui.chat.entries()) renderTurn(turn, index, lines, w, ui, ui.now, ui.config.theme, ui.config.tui.toolDensity, ui.config.tui.hideThinking);
     const selected = ui.toolRows.find((row) => row.id === ui.toolFocus);
     if (ui.toolAnchor != null && selected) {
       ui.scroll = Math.max(0, lines.length - h - selected.startRow + Math.max(0, ui.toolAnchor - ui.toolTop));
@@ -62,6 +62,10 @@ export function home(ui: Workspace, w: number, h: number) {
     }));
     return lines;
   }
+  if (ui.config.tui.quietStartup) return [
+    heading("NEXUS CLI") + dot + shortPath(ui.root) + dot + clean(ui.branch || "no branch"),
+    ...ui.warnings.map((warning) => fg("amber", "! " + clean(warning))),
+  ];
   const list = ui.agents.filter((a) => enabled(ui.config, a.cli) && (a.path || shownRoles(ui.config, a.cli).length));
   const spacious = h >= 23;
   const rows = list.map((a) => {
@@ -153,6 +157,7 @@ export function help(ui: Workspace, w: number) {
     rule(w), "Shift+Tab switches accept edits, plan mode and auto mode.",
     "Tab completes a command or @path. Shift+Enter or Ctrl+J inserts a line; ↑/↓ move between lines.",
     "!command runs in your shell (!! keeps it from agents). Ctrl+S redirects, Ctrl+G editor, Ctrl+V image.",
+    "After /voice, hold Space and speak; release to put the words in the prompt.",
     "Ctrl+R searches prompt history. Ctrl+C interrupts once; press twice to exit. Ctrl+D exits an empty prompt.",
     "Tool cards fold; ↑/↓ density lives in /settings (compact, balanced, detailed).",
     "The planner and all workers share /memory for this repository.",

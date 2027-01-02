@@ -77,12 +77,13 @@ export function runsPanel(ui: Workspace, w: number, h: number) {
   const rows = runs.map((r, i) => {
     const colour = r.status === "MERGED" || r.status === "READY" ? "green" : r.status === "FAILED" ? "red" : r.status === "CANCELLED" ? "dim" : "amber";
     const head = pad(r.runId.slice(0, 8), 10) + pad(when(r.createdAt), 18) + fg(colour, pad(r.status, 11));
-    const row = head + fit((r.archived ? "[archived] " : "") + clean(r.name ?? r.goal).replace(/\s+/g, " "), Math.max(8, w - 45));
+    const origin = r.status === "CHAT" && r.parent ? "↳ " + r.parent.slice(0, 8) + " #" + r.forkTurn + " " : "";
+    const row = head + fit(origin + (r.archived ? "[archived] " : "") + clean(r.name ?? r.goal).replace(/\s+/g, " "), Math.max(8, w - 45));
     return (i === ui.selected ? fg("green", "→ ") : "  ") + (i === ui.selected ? bg("selection", pad(row, w - 6)) : row);
   });
   return box(w, title, [fg("muted", pad("  Run", 12) + pad("Started", 18) + pad("Status", 11) + "Name or goal"),
     ...windowed(rows, ui.selected, Math.max(3, h - 6)), "",
-    fg("muted", "Enter open  ·  R rename  ·  A archive  ·  D delete  ·  H archived  ·  Esc back")]);
+    fg("muted", "Enter open  ·  T tree  ·  R rename  ·  A archive  ·  D delete  ·  H archived  ·  Esc back")]);
 }
 
 /** Lines ready to draw; the key handler counts the same list to stop scrolling at the end. */
@@ -126,6 +127,7 @@ export interface Context {
   refresh: () => void;
   openRun: (runId: string) => void;
   forgetPlan: () => void;
+  forkAt: (turns: Workspace["chat"], parent: string) => string;
 }
 
 const confirm = (ui: Workspace, title: string, yes: string, help: string, act: () => void) =>
@@ -374,6 +376,25 @@ export function everyday(ctx: Context) {
     open("home");
   }
 
+  function tree(prefix: string) {
+    const chats = store.chats(root, true);
+    const matches = chats.filter(chat => prefix ? chat.runId.startsWith(prefix) : chat.runId === ui.chatId);
+    if (matches.length !== 1) throw new Error(matches.length ? "Use a longer chat ID" : "Choose a chat in /resume and press T");
+    const current = matches[0];
+    const turns = store.transcript(root, current.runId);
+    const labels = turns.map((turn, i) => "#" + (i + 1) + "  " + clean(turn.question).trim().slice(0, 100));
+    const children = chats.filter(chat => chat.parent === current.runId);
+    const options = children.map(chat => "↳ #" + chat.forkTurn + "  " + chat.runId.slice(0, 8) + "  " + clean(chat.name ?? chat.goal).trim());
+    openDialog(ui, "Conversation tree · " + current.runId.slice(0, 8), (choice) => {
+      const index = labels.findIndex(label => label.trim() === choice);
+      if (index >= 0) restoreChat(ctx.forkAt(turns.slice(0, index + 1), current.runId));
+      else {
+        const child = children[options.findIndex(label => label.trim() === choice)];
+        if (child) restoreChat(child.runId);
+      }
+    }, [...labels, ...options], "", false, "Enter forks after a turn or opens an existing branch · Esc cancels");
+  }
+
   function resume(arg: string) {
     if (arg) {
       const matches = store.chats(root, true).filter((c) => c.runId.startsWith(arg));
@@ -551,7 +572,7 @@ export function everyday(ctx: Context) {
       lines: [
         "Built in:", "  Shift+Tab        switch accept edits / plan / auto",
         "  Ctrl+S           stop the reply and send what you typed", "  Ctrl+G           edit the message in your editor",
-        "  Ctrl+V           attach the image on the clipboard", "  !command         run it in your shell (!! keeps it private)", "  Tab              complete a command or @path",
+        "  Ctrl+V           attach the image on the clipboard", "  hold Space       dictate (after /voice)", "  !command         run it in your shell (!! keeps it private)", "  Tab              complete a command or @path",
         "  Shift+Enter      new line (also Ctrl+J)", "  ↑ / ↓            move between prompt lines; history at the edges",
         "  Ctrl+R           search prompt history", "  Ctrl+C           interrupt; twice to exit", "  Ctrl+D           exit from an empty prompt",
         "  Ctrl+A / Ctrl+E  start / end of line", "  Ctrl+U / Ctrl+W  clear line / delete word", "  Ctrl+S           save settings", "",
@@ -585,7 +606,30 @@ export function everyday(ctx: Context) {
           "it and keep what is there. Both files must contain this block verbatim:\n\n" + MEMORY_BLOCK);
         break;
       case "/diff": diff(arg); break;
+      case "/tree": tree(arg); break;
       case "/resume": resume(arg); break;
+      case "/session": {
+        const usage = ui.chat.flatMap((turn) => turn.usage ? [turn.usage] : []);
+        const agents = [...new Set(ui.chat.map((turn) => turn.agent))];
+        show({ title: "/session", lines: [
+          "Chat ID: " + (ui.chatId ?? "New conversation"),
+          "Turns: " + ui.chat.length + " · Failed: " + ui.chat.filter((turn) => turn.failed).length,
+          "Agents: " + (agents.join(", ") || "—"),
+          "Usage reported for " + usage.length + " of " + ui.chat.length + " turns",
+          ...(usage.length ? [
+            "Input tokens: " + usage.reduce((sum, item) => sum + item.inputTokens, 0),
+            "Output tokens: " + usage.reduce((sum, item) => sum + item.outputTokens, 0),
+          ] : []),
+        ] });
+        break;
+      }
+      case "/name": {
+        if (!ui.chatId) throw new Error("Send a message before naming this chat");
+        if (!arg) throw new Error("Usage: /name <chat title>");
+        store.editChat(root, ui.chatId, "rename", arg);
+        ui.notice = "Chat named " + clean(arg);
+        break;
+      }
       case "/rename": rename(findRun(""), arg); break;
       case "/archive": archive(findRun(arg)); break;
       case "/delete": idle(); remove(findRun(arg)); break;
@@ -600,6 +644,7 @@ export function everyday(ctx: Context) {
       case "/theme": theme(arg); break;
       case "/statusline": statusline(); break;
       case "/keymap":
+      case "/hotkeys":
       case "/keybindings": keymap(); break;
       default: return false;
     }
@@ -632,7 +677,8 @@ export function everyday(ctx: Context) {
           ui.runs = sessions();
           ui.selected = clamp(ui.selected, ui.runs.length);
         };
-        if (press.name === "return") restoreChat(past.runId);
+        if (press.name === "t") tree(past.runId);
+        else if (press.name === "return") restoreChat(past.runId);
         if (press.name === "r") openDialog(ui, "Name chat", (value) => edit("rename", value), undefined, past.name ?? "");
         if (press.name === "a") edit("archive");
         if (press.name === "d") confirm(ui, "Delete chat", "Delete", "Remove the entire conversation? Shared memory stays.", () => edit("delete"));

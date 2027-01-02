@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,8 @@ const run = (command: string, args: string[], to?: string) => new Promise<boolea
 
 /** Ctrl+V: saves the clipboard's image in the project, where an agent can read it. Returns the relative path. */
 export async function pasteImage(root: string, platform = process.platform, save = run) {
-  const name = PASTE_DIR + "/paste-" + Date.now() + ".png";
+  // Unique even within a millisecond: a failed paste removes its own file, never an earlier one.
+  const name = PASTE_DIR + "/paste-" + Date.now() + "-" + randomUUID().slice(0, 4) + ".png";
   const file = join(root, name);
   mkdirSync(join(root, PASTE_DIR), { recursive: true });
   let done = false;

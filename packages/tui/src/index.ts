@@ -1,27 +1,28 @@
 import { toolKey, toolState } from "./tools-view.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { discoverAgents, discoverMcp, discoverPlugins, discoverSkills, hostInfo, listModels, probeLlama } from "@nexus/adapters";
 import {
-  chatTurn, askAside, checkPlan, exportRun, git, isQuarantined, planGoal, previewDiff, pruneMissing, readLog, reconcile,
+  exportChat, importChat, chatTurn, askAside, checkPlan, exportRun, git, isQuarantined, planGoal, previewDiff, pruneMissing, readLog, reconcile,
   who, type EngineAction, type EngineEvent, type EnginePort, type EngineSnapshot,
 } from "@nexus/core";
-import { CliName, isThinkingPart, type Config, type Mode, type PermissionAnswer, type Plan, type ThinkingPart } from "@nexus/protocol";
-import { redact, usageCsv, writeConfig, type Store } from "@nexus/storage";
+import { CliName, type Config, type Mode, type PermissionAnswer, type Plan } from "@nexus/protocol";
+import { readConfig, redact, usageCsv, writeConfig, type Store } from "@nexus/storage";
 import { clean } from "./cells.ts";
 import { logText } from "./widgets.ts";
 import { dialogKey, edit, openDialog, deliberate } from "./edit.ts";
-import { jumpBudgets, modelsKey, reassign, routeRoles, settingsKey, settingsMenuKey } from "./mapping.ts";
+import { effortOf, noEffort, selectEffort, jumpBudgets, modelsKey, reassign, routeRoles, settingsKey, settingsMenuKey } from "./mapping.ts";
 import { agentIds, clamp, Ring, roles, selectedTask, slashMatches, workspace, type Screen, type Workspace } from "./state.ts";
 import { terminal, type Press } from "./terminal.ts";
 import { render } from "./screen.ts";
 import { everyday } from "./everyday.ts";
 import { copyText } from "./selection.ts";
 import { editExternally, PASTE_DIR, pasteImage, runShell } from "./local.ts";
-import { exclude, withoutPlanMark } from "@nexus/core";
+import { DOWNLOAD_MB, installVoice, recorderProblem, voiceInput, voiceInstalled } from "./voice.ts";
+import { exclude, runChatSessionTurn } from "@nexus/core";
 import { compactLabel, compactNotice, mcpKey, modeHelp, modes, parseCompact, pluginsKey, skillsKey } from "./tools.ts";
 
 export { routeRoles };
@@ -77,6 +78,8 @@ export async function runTui(options: TuiOptions) {
     failure = err;
     planner?.abort();
     asking?.abort();
+    downloading?.abort();
+    voice.dispose();
     if (gitTimer) clearTimeout(gitTimer);
     extra.close();
     term.dispose();
@@ -124,9 +127,10 @@ export async function runTui(options: TuiOptions) {
   /** Asks each agent in use for its models, once; `again` re-asks. */
   function loadModels(again = false) {
     const clis = new Set([...(ui.config.enabledAgents ?? []), ...roles(ui.config).map(([, role]) => role.cli)]);
+    const models = ui.models;
     for (const cli of clis) {
       if (ui.models[cli] && !again) continue;
-      task(listModels(cli).then((list) => { ui.models[cli] = list; }));
+      task(listModels(cli).then((list) => { models[cli] = list; }));
     }
     if (again || !ui.llama) task(probe());
   }
@@ -160,15 +164,29 @@ export async function runTui(options: TuiOptions) {
       .then(() => { if (ui.aside === entry && ui.screen !== "btw" && !controller.signal.aborted) ui.notice = "Side question answered · type /btw to read it"; }));
   }
 
-  function exportReport(id: string) {
-    const run = id ? store.run(id) : ui.engine.run ?? store.latest(root);
-    if (!run || run.root !== root) throw new Error(id ? "This workspace has no run " + id : "Nothing to export yet: run a /goal first");
-    const paths = exportRun(store, run, dataDir);
-    openDialog(ui, "Report saved · " + run.runId, (choice) => {
+  function savedReport(title: string, html: string, hint = "") {
+    openDialog(ui, title, (choice) => {
       if (choice !== "Open it") return;
       const [cmd, ...args] = process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["cmd", "/c", "start", ""] : ["xdg-open"];
-      spawn(cmd, [...args, paths.html], { detached: true, stdio: "ignore" }).on("error", showError).unref();
-    }, ["Close", "Open it"], "", false, `${paths.html}  ·  Markdown: same name, .md`);
+      spawn(cmd, [...args, html], { detached: true, stdio: "ignore" }).on("error", showError).unref();
+    }, ["Close", "Open it"], "", false, html + hint);
+  }
+
+  function exportReport(id: string) {
+    if (!id && ui.chat.length) {
+      idleChat();
+      if (!ui.chatId) throw new Error("Wait for the chat to be saved");
+      const dir = join(dataDir, "exports");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = join(dir, "chat-" + randomUUID() + ".html");
+      exportChat(file, store.transcript(root, ui.chatId));
+      savedReport("Chat saved", file);
+      return;
+    }
+    const run = id ? store.run(id) : ui.engine.run ?? store.latest(root);
+    if (!run || run.root !== root) throw new Error(id ? "This workspace has no run " + id : "Nothing to export yet · send a message or open a chat with /resume");
+    const paths = exportRun(store, run, dataDir);
+    savedReport("Report saved · " + run.runId, paths.html, "  ·  Markdown: same name, .md");
   }
 
   function updateFiles() {
@@ -270,6 +288,69 @@ export async function runTui(options: TuiOptions) {
     term.request();
   }
   function send(action: EngineAction) { task(engine.send(action).then(apply)); }
+
+  const voiceDir = join(dataDir, "voice");
+  let downloading: AbortController | undefined, voiceTick: ReturnType<typeof setInterval> | undefined;
+  const voice = voiceInput({
+    dir: voiceDir,
+    status(now) {
+      ui.voice = now;
+      clearInterval(voiceTick);
+      // Keeps the spinner turning while there is nothing else to redraw.
+      if (now) voiceTick = setInterval(() => { ui.now = Date.now(); term.request(); }, 120);
+      term.request();
+    },
+    insert(text) {
+      const before = ui.prompt.value.slice(0, ui.prompt.cursor);
+      ui.prompt.insert((before && !/\s$/.test(before) ? " " : "") + text);
+      updateFiles();
+      term.request();
+    },
+    erase(spaces) {
+      const editor = ui.prompt;
+      let from = editor.cursor;
+      while (spaces-- > 0 && editor.value[from - 1] === " ") from--;
+      editor.value = editor.value.slice(0, from) + editor.value.slice(editor.cursor);
+      editor.cursor = from;
+    },
+    fail(error) { showError(error); term.request(); },
+  });
+
+  function setVoice(on: boolean) {
+    ui.config = writeConfig(configPath, { ...ui.config, voice: on });
+    ui.notice = on ? "Voice on · hold Space to speak" : "Voice off";
+  }
+
+  async function downloadVoice() {
+    const controller = downloading = new AbortController();
+    try {
+      await installVoice(voiceDir, (percent) => { ui.voiceDownload = percent; term.request(); }, controller.signal);
+      setVoice(true);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      downloading = undefined;
+      ui.voiceDownload = undefined;
+    }
+  }
+
+  function voiceCommand(arg: string) {
+    const want = arg.toLowerCase() || (ui.config.voice ? "off" : "on");
+    if (want === "off") {
+      downloading?.abort();
+      voice.cancel();
+      voice.unload();
+      return setVoice(false);
+    }
+    if (want !== "on") throw new Error("Use /voice on or /voice off");
+    const missing = recorderProblem();
+    if (missing) throw new Error(missing);
+    if (voiceInstalled(voiceDir)) return setVoice(true);
+    if (downloading) { ui.notice = "The speech model is still downloading"; return; }
+    const yes = `Download ${DOWNLOAD_MB} MB`;
+    openDialog(ui, "Voice input · speech model", (choice) => { if (choice === yes) task(downloadVoice()); },
+      [yes, "Not now"], "", false, "Kept in " + voiceDir + ". It runs on this computer; your audio never leaves it.");
+  }
 
   function save(draft: Config) {
     ui.config = writeConfig(configPath, draft);
@@ -398,9 +479,10 @@ export async function runTui(options: TuiOptions) {
 
   /** Continue in a copy of this conversation; the one it came from stays in /resume. */
   function branchChat(turns: Workspace["chat"]) {
+    const id = turns.length ? randomUUID() : undefined;
+    if (id) store.copyChat(root, id, turns, ui.chatId);
     ui.chat = turns;
-    ui.chatId = turns.length ? randomUUID() : undefined;
-    for (const turn of turns) store.saveTurn(root, ui.chatId!, turn);
+    ui.chatId = id;
     ui.scroll = 0;
     ui.toolFocus = ui.toolAnchor = undefined;
     ui.expandedIds.clear();
@@ -459,6 +541,12 @@ export async function runTui(options: TuiOptions) {
   }
   const extra = everyday({
     ui, root, store, task, open, keep, setPlan, openRun,
+    forkAt: (turns, parent) => {
+      if (chatting) throw new Error("Wait for the current reply");
+      const id = randomUUID();
+      store.copyChat(root, id, turns, parent);
+      return id;
+    },
     engine: { send }, lend: (run) => term.lend(run), refresh: refreshUsage,
     forgetPlan: () => {
       chatting?.abort();
@@ -484,115 +572,29 @@ export async function runTui(options: TuiOptions) {
     }
     if (ui.engine.busy || ui.planning) { ui.prompt.set(text); throw new Error("Wait for the current work or use /btw for a side question"); }
     const controller = new AbortController();
-    const prior = ui.chat.filter((m) => !m.failed && !m.question.startsWith("!!")).slice(-12).map((m) => "User: " + m.question + "\nAssistant: " + m.reply).join("\n").slice(-24000);
-    const turn: Workspace["chat"][number] = {
-      question: text, agent: who(ui.config.planner), reply: "", pending: true, startedAt: Date.now(),
-      cli: ui.config.planner.cli, model: ui.config.planner.model, effort: ui.config.planner.effort,
-    };
     const id = ui.chatId ??= randomUUID();
-    const seq = store.saveTurn(root, id, turn);
-    chatting = controller;
-    ui.chat.push(turn);
-    const parts = turn.parts = [] as NonNullable<typeof turn.parts>;
-    const positions = new Map<string, number>();
-    let thinkingAt: number | undefined;
-    const closeThinking = () => {
-      if (thinkingAt === undefined) return;
-      const part = parts[thinkingAt];
-      if (part && isThinkingPart(part) && part.endedAt === undefined) part.endedAt = Date.now();
-      thinkingAt = undefined;
-    };
-    let costTotal = 0, hasCost = false;
-    open("home");
-    ui.toolFocus = ui.toolAnchor = undefined;
-    let planned = false;
+    let proceed = false;
     try {
-      const reply = await chatTurn(text, prior, root, { ...structuredClone(ui.config), mode: ui.mode }, store, controller.signal,
-        (chunk) => {
-          closeThinking();
-          turn.reply += chunk;
-          if (typeof parts.at(-1) === "string") parts[parts.length - 1] += chunk;
-          else parts.push(chunk);
-          term.request();
-        }, {
-          tool(call) {
-            closeThinking();
-            const i = positions.get(call.id) ?? parts.length;
-            positions.set(call.id, i);
-            parts[i] = call;
-            refreshGitSoon();
-            term.request();
-          },
-          thinking(chunk) {
-            const now = Date.now();
-            let part: ThinkingPart | undefined = thinkingAt !== undefined ? parts[thinkingAt] as ThinkingPart | undefined : undefined;
-            if (!part || !isThinkingPart(part) || part.endedAt !== undefined) {
-              if (part && isThinkingPart(part) && part.endedAt === undefined) part.endedAt = now;
-              part = { type: "thinking", text: "", startedAt: now };
-              thinkingAt = parts.length;
-              parts.push(part);
-            }
-            if (chunk) part.text += chunk;
-            term.request();
-          },
-          usage(event) {
-            if (event.costUsd !== undefined) { hasCost = true; costTotal += event.costUsd; }
-            turn.usage = {
-              inputTokens: event.inputTokens, outputTokens: event.outputTokens,
-              cacheReadTokens: event.cacheReadTokens, cacheWriteTokens: event.cacheWriteTokens,
-              costUsd: hasCost ? costTotal : undefined,
-            };
-            term.request();
-          },
-          planReady: () => { planned = true; },
-          switched: (from, to, seat) => {
-            closeThinking();
-            turn.agent = to;
-            if (seat) { turn.cli = seat.cli; turn.model = seat.model; turn.effort = seat.effort; }
-            parts.length = 0;
-            positions.clear();
-            thinkingAt = undefined;
-            turn.reply = "";
-            ui.notice = "Limit · " + from + " → " + to;
-            term.request();
-          },
-        });
-      closeThinking();
-      // The marker only tells NEXUS to offer "proceed"; it is not part of the answer.
-      if (planned) {
-        turn.reply = withoutPlanMark(turn.reply);
-        for (const [i, part] of parts.entries()) if (typeof part === "string") parts[i] = withoutPlanMark(part);
-      }
-      if (reply && !turn.reply.trim().endsWith(reply)) parts.push(reply);
-      turn.reply = reply || turn.reply || "Agent finished without a text reply.";
-    } catch (error) {
-      closeThinking();
-      if (controller.signal.reason === "steer") {
-        // Not a failure: what it had said and done stays part of the conversation.
-        const cut = "_Interrupted to take your next message._";
-        parts.push(cut);
-        turn.reply = (turn.reply + "\n" + cut).trim();
-      } else {
-        turn.failed = true;
-        turn.reply = controller.signal.aborted ? "Stopped." : redact((error as Error).message);
-        parts.push(turn.reply);
-      }
+      const { turn, planned } = await runChatSessionTurn(text, {
+        root, id, history: ui.chat, config: { ...structuredClone(ui.config), mode: ui.mode },
+        store, signal: controller.signal,
+        started(message) {
+          chatting = controller;
+          ui.chat.push(message);
+          open("home");
+          ui.toolFocus = ui.toolAnchor = undefined;
+        },
+        changed: () => term.request(),
+        toolChanged: refreshGitSoon,
+        switched(from, to) { ui.notice = "Limit · " + from + " → " + to; },
+      });
+      proceed = planned && !turn.failed && ui.mode === "plan";
     } finally {
-      closeThinking();
-      for (const part of parts) {
-        if (typeof part !== "string" && !isThinkingPart(part) && part.status === "running") {
-          part.status = turn.failed ? "failed" : "completed";
-          part.summary = undefined;
-        }
-      }
-      turn.durationMs = Math.max(0, Date.now() - (turn.startedAt ?? Date.now()));
-      turn.pending = false;
       chatting = undefined;
-      store.saveTurn(root, id, turn, seq);
       refreshUsage();
       refreshGitSoon();
       if (!closed && (!controller.signal.aborted || controller.signal.reason === "steer") && ui.queued.length) task(chat(ui.queued.shift()!));
-      else if (!closed && planned && !turn.failed && ui.mode === "plan") offerToProceed();
+      else if (!closed && proceed) offerToProceed();
     }
   }
 
@@ -624,13 +626,52 @@ export async function runTui(options: TuiOptions) {
     switch (verb.toLowerCase()) {
       case "/goal": task(plan(arg)); break;
       case "/chat": open("home"); if (arg) task(chat(arg)); break;
+      case "/reload": {
+        if (chatting || ui.engine.busy || ui.planning) throw new Error("Wait for the current work to finish");
+        const next = readConfig(configPath);
+        const skills = discoverSkills(root);
+        const restart = next.tui.fullscreen !== fullscreen || next.tui.mouseClickExpand !== mouseClickExpand;
+        ui.config = next;
+        ui.enabled = new Set(next.enabledAgents ?? CliName.options);
+        ui.skills = skills;
+        ui.mode = next.mode === "auto" ? "auto" : "accept";
+        ui.models = {};
+        loadModels(true);
+        loadServers();
+        task(discover());
+        ui.notice = "Reloaded settings and skills · refreshing agents and models" + (restart ? " · restart for terminal mode" : "");
+        break;
+      }
+      case "/thinking": {
+        const next = structuredClone(ui.config);
+        const role = next.planner;
+        const save = () => keep(next, "Thinking · " + (role.effort ?? "default"));
+        if (arg === "default") { delete role.effort; save(); break; }
+        const why = noEffort(ui, role);
+        if (why) { loadModels(true); throw new Error(why); }
+        if (!arg) selectEffort(ui, role, save);
+        else {
+          const efforts = effortOf(ui, role)!;
+          if (!efforts.includes(arg)) throw new Error("Choose default or " + efforts.join(", "));
+          role.effort = arg;
+          save();
+        }
+        break;
+      }
+      case "/tree":
       case "/resume":
         if (chatting) throw new Error("Wait for the current reply or press Ctrl+C first");
-        extra.command("/resume", arg);
+        extra.command(verb.toLowerCase(), arg);
         break;
       case "/plan": setMode("plan"); if (arg) task(plan(arg)); break;
       case "/compact": task(compactChat(arg)); break;
-      case "/fork": idleChat(); branchChat(ui.chat); open("home"); ui.notice = "Forked · the original is in /resume"; break;
+      case "/clone":
+      case "/fork": {
+        idleChat();
+        const count = arg ? Number(arg) : ui.chat.length;
+        if (!Number.isInteger(count) || count < 1 || count > ui.chat.length) throw new Error("Choose a turn in /tree");
+        branchChat(ui.chat.slice(0, count)); open("home"); ui.notice = "Forked · the original is in /resume"; break;
+      }
       case "/undo": {
         idleChat();
         const last = ui.chat.at(-1)!;
@@ -672,7 +713,27 @@ export async function runTui(options: TuiOptions) {
         openRun(arg);
         break;
       case "/btw": aside(arg); break;
-      case "/export": exportReport(arg); break;
+      case "/export": {
+        if (!/^chat(?:\s|$)/.test(arg)) { exportReport(arg); break; }
+        idleChat();
+        const file = arg.slice(4).trim() || join(root, "chat-" + randomUUID() + ".jsonl");
+        exportChat(file, store.transcript(root, ui.chatId!));
+        ui.notice = "Transcript saved · " + clean(file);
+        break;
+      }
+      case "/import": {
+        if (chatting) throw new Error("Wait for the current reply");
+        if (!arg) throw new Error("Usage: /import <file.jsonl>");
+        const turns = importChat(arg);
+        openDialog(ui, "Import " + turns.length + " turns as a new chat?", (choice) => {
+          if (choice !== "Import") return;
+          const id = randomUUID();
+          store.copyChat(root, id, turns);
+          extra.command("/resume", id);
+          ui.notice = "Imported · " + turns.length + " turns";
+        }, ["Cancel", "Import"], "", false, "The next agent will receive this history. Only import conversations you trust.");
+        break;
+      }
       case "/mcp": open("mcp"); break;
       case "/skills": open("skills"); ui.search = arg; break;
       case "/plugins": open("plugins"); ui.search = arg; break;
@@ -688,6 +749,7 @@ export async function runTui(options: TuiOptions) {
           "Context size at which agents summarize. Followed by claude (100k-2m), codex, and opencode for off.");
         break;
       }
+      case "/voice": return voiceCommand(arg);
       case "/mode":
         if (arg && !modes.includes(arg as Mode)) throw new Error("Modes: plan, accept, auto");
         setMode(arg ? arg as Mode : modes[(modes.indexOf(ui.mode) + 1) % modes.length]);
@@ -835,19 +897,21 @@ export async function runTui(options: TuiOptions) {
       return;
     }
     if (key.wheel) {
+      const delta = Math.sign(key.wheel) * ui.config.tui.wheelRows;
       if (ui.dialog) return;
-      if (ui.engine.pending.length) ui.permScroll = Math.max(0, ui.permScroll + key.wheel);
-      else if (ui.screen === "home" && ui.chat.length) ui.scroll = Math.max(0, ui.scroll - key.wheel);
-      else if (ui.screen === "logs" && !ui.diffOnly) ui.scroll = Math.max(0, ui.scroll - key.wheel);
+      if (ui.engine.pending.length) ui.permScroll = Math.max(0, ui.permScroll + delta);
+      else if (ui.screen === "home" && ui.chat.length) ui.scroll = Math.max(0, ui.scroll - delta);
+      else if (ui.screen === "logs" && !ui.diffOnly) ui.scroll = Math.max(0, ui.scroll - delta);
       else if (["page", "help", "agents", "merge"].includes(ui.screen) || ui.diffOnly)
-        ui.scroll = Math.max(0, ui.scroll + key.wheel);
+        ui.scroll = Math.max(0, ui.scroll + delta);
       return;
     }
     ui.error = ui.notice = "";
     if (key.ctrl && key.name === "c") {
       if (Date.now() - lastInterrupt < 1500) return close();
       lastInterrupt = Date.now();
-      if (chatting) { chatting.abort(); ui.queued.length = 0; }
+      if (ui.voice) voice.cancel();
+      else if (chatting) { chatting.abort(); ui.queued.length = 0; }
       else if (planner) planner.abort();
       else if (ui.engine.busy) send({ type: "cancel" });
       else { clearInput(); ui.dialog = undefined; }
@@ -868,6 +932,15 @@ export async function runTui(options: TuiOptions) {
       return;
     }
     if (ui.dialog) return dialogKey(ui, key);
+    if (ui.voice) {
+      if (key.name === "escape") return voice.cancel();
+      // Enter ends the recording; the words are read over before they are sent.
+      if (key.name === "return" && !key.shift && !key.meta) return void voice.stop();
+    }
+    const talking = key.name === "space" && !key.ctrl && !key.meta && !key.shift && !key.paste;
+    if (talking && ui.config.voice && (ui.screen === "home" || ui.screen === "plan") && !ui.toolFocus && voiceInstalled(voiceDir)) {
+      if (voice.space()) return;
+    } else voice.other();
     if (ui.screen === "home" && ui.chat.length && key.ctrl && key.name === "o" && !ui.config.keys["ctrl+o"] && !key.paste)
       return void toolKey(ui, key);
     if (ui.screen === "home" && ui.chat.length && !ui.prompt.value && !key.paste) {

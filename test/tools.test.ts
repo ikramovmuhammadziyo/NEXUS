@@ -204,6 +204,11 @@ test("tool density, live elapsed, thinking blocks, search highlights and diff li
 
   const thinking: ToolCall | { type: "thinking"; text: string; startedAt: number; endedAt?: number } =
     { type: "thinking", text: "", startedAt: 1000, endedAt: 2400 };
+  const hidden = toolState();
+  const result = renderTools(["hello", thinking, "answer"], 80, hidden, 3000, false, "", 0, "balanced", true).map(plain).join("\n");
+  expect(result).not.toContain("Thinking");
+  expect(result).toContain("answer");
+  expect(hidden.toolOrder).toEqual([]);
   const folded = renderTools(["hello", thinking], 80, toolState(), 3000).map(plain).join("\n");
   expect(folded).toMatch(/◇ Thinking\s+1\.4s\s+reasoning hidden/);
   const view = toolState();

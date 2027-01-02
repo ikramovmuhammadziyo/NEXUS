@@ -17,6 +17,7 @@
     "typecheck": "tsc",
     "nexus": "node packages/cli/src/main.ts",
     "build": "node scripts/build.mjs",
+    "desktop": "npm run build && node scripts/desktop.mjs",
     "pack": "npm run build && npm pack ./dist"
   },
   "dependencies": {

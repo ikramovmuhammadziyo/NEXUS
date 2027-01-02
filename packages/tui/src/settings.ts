@@ -64,7 +64,7 @@ export function settings(config: Config): Setting[] {
 }
 
 export type SettingsAction = "roles" | "models" | "limits" | "budgets" | "usage" | "agents";
-export type SettingsChoiceId = SettingsAction | "theme" | "tui" | "density" | "click" | "compact";
+export type SettingsChoiceId = SettingsAction | "theme" | "tui" | "hideThinking" | "quietStartup" | "autocompleteRows" | "wheelRows" | "density" | "click" | "compact";
 
 export interface SettingsChoice {
   id: SettingsChoiceId;
@@ -113,6 +113,22 @@ export function settingsChoices(ui: Workspace): SettingsChoice[] {
       id: "density", label: "Tool call density", value: config.tui.toolDensity, values: ["balanced", "compact", "detailed"],
       description: "Fold repeated commands and choose how many lines each tool call previews.",
     },
+    {
+      id: "hideThinking", label: "Hide thinking", value: config.tui.hideThinking ? "On" : "Off", values: ["Off", "On"],
+      description: "Hide thinking blocks in the transcript. Stored messages and model effort are preserved.",
+    },
+    {
+      id: "quietStartup", label: "Quiet startup", value: config.tui.quietStartup ? "On" : "Off", values: ["Off", "On"],
+      description: "Skip the welcome banner and agent list. Keep repository details and warnings.",
+    },
+    {
+      id: "autocompleteRows", label: "Autocomplete max items", value: String(config.tui.autocompleteRows), values: Array.from({ length: 10 }, (_, i) => String(i + 3)),
+      description: "Maximum visible slash commands and file suggestions, from 3 to 12.",
+    },
+    ...(config.tui.fullscreen || config.tui.mouseClickExpand ? [{
+      id: "wheelRows" as const, label: "Wheel scroll rows", value: String(config.tui.wheelRows), values: Array.from({ length: 10 }, (_, i) => String(i + 1)),
+      description: "Rows per wheel step during NEXUS mouse tracking, from 1 to 10.",
+    }] : []),
     ...(config.tui.fullscreen ? [] : [{
       id: "click" as const, label: "Click expands tools", value: config.tui.mouseClickExpand ? "On" : "Off", values: ["Off", "On"],
       description: "Click a tool call in chat to expand or fold it. Drag still selects text.",

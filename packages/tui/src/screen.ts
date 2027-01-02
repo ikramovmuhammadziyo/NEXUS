@@ -150,7 +150,7 @@ function popup(ui: Workspace, w: number, available: number) {
   const cols = width - 4;
   const entries = files.length ? files.map(clean) : suggestions.map(([name, args, text]) =>
     pad("/" + name, width < 88 ? 14 : 18) + pad(args, width < 88 ? 17 : 19) + fit(text, cols - (width < 88 ? 33 : 39)));
-  const count = Math.max(1, Math.min(entries.length, 7, available - 4));
+  const count = Math.max(1, Math.min(entries.length, ui.config.tui.autocompleteRows, available - 4));
   const rows = entries.map((item, i) => (ui.palette === i ? fg("green", "→ ") : "  ") + selected(pad(item, cols - 2), ui.palette === i));
   const start = Math.min(Math.max(0, ui.palette - count + 1), Math.max(0, rows.length - count));
   return box(width, files.length ? "Workspace Files" : "Slash Commands", [
@@ -202,6 +202,17 @@ function permission(ui: Workspace, w: number, h: number) {
     { tone: "amber", kind: "double", fill: "surface", foot: lines.length > max ? "↑/↓ Scroll" : undefined });
 }
 
+/** As claude and codex do: what the session is about, then the project. ✳ marks work in progress. */
+export function windowTitle(ui: Workspace) {
+  const first = ui.chat.find((turn) => !/^[!/]/.test(turn.question))?.question;
+  // A run opened after some chatting is what the tab is about while its screens are up.
+  const run = ["plan", "status", "logs", "merge"].includes(ui.screen) ? ui.engine.run?.goal : undefined;
+  const about = clean(run ?? first ?? (ui.goal || ui.engine.run?.goal || "")).replace(/\s+/g, " ").trim();
+  const project = clean(ui.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "");
+  const busy = ui.chat.at(-1)?.pending || ui.planning || ui.engine.busy;
+  return (busy ? "✳ " : "") + [about ? fit(about, 48) : "NEXUS", project].filter(Boolean).join(" | ");
+}
+
 export function render(ui: Workspace, cols: number, rows: number, colors = process.env.NO_COLOR === undefined && ui.config.theme !== "mono"): Frame {
   setTheme(ui.config.theme);
   ui.toolRows = [];
@@ -245,6 +256,12 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
     const queue = ui.queued.length ? " · " + ui.queued.length + " queued" : "";
     if (last.pending && !error && !ui.engine.pending.length) footer.unshift(fg("muted", "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10] + " Working…  Esc to stop · Ctrl+S to redirect" + queue));
   }
+  if (ui.voice || ui.voiceDownload !== undefined) {
+    const spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(ui.now / 120) % 10];
+    footer.unshift(fg("amber", ui.voice === "listening" ? "● Tinglayapman…  Space'ni qo'yib yuboring · Esc bekor qiladi" :
+      ui.voice === "starting" ? "○ Mikrofon ochilyapti…" : ui.voice ? spin + " Matnga aylantiryapman…  Esc bekor qiladi" :
+      spin + " Ovoz modeli yuklanyapti… " + ui.voiceDownload + "%  (/voice off to'xtatadi)"));
+  }
   const height = rows - top.length - footer.length;
   ui.toolTop = top.length + 1;
   const quick = ui.screen === "roles" && ui.previous === "status" && ui.engine.busy;
@@ -269,5 +286,6 @@ export function render(ui: Workspace, cols: number, rows: number, colors = proce
   if (full) lines = [...top, ...view, ...Array(Math.max(0, height - view.length)).fill(""), ...footer];
   const painted = frame(lines.map((s) => prefix + fit(s, w)), cols, full ? Math.max(rows, lines.length) : rows, colors);
   painted.height = rows;
+  painted.title = windowTitle(ui);
   return painted;
 }

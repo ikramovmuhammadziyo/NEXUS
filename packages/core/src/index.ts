@@ -1,4 +1,5 @@
 export * from "./plan.ts";
+export { exportChat, importChat } from "./chat-file.ts";
 export * from "./run.ts";
 export * from "./permissions.ts";
 export * from "./memory.ts";
@@ -17,3 +18,4 @@ export { planGoal } from "./planner.ts";
 export { annotate } from "./notes.ts";
 export { approveTask, isQuarantined, reviewRun } from "./review.ts";
 export { connectMemory, MEMORY_BLOCK } from "./connect.ts";
+export { runChatSessionTurn } from "./chat-session.ts";

@@ -25,3 +25,9 @@ coverage/
 dist/
 *.tgz
 session-*.md
+
+.reference/
+
+apps/macos/build/
+apps/windows/bin/
+apps/windows/obj/

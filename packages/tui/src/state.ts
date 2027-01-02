@@ -20,7 +20,15 @@ export const commands = [
   ["chat", "[message]", "Continue the conversation in this workspace"],
   ["compact", "[focus]", "Summarize the conversation and continue from it"],
   ["undo", "", "Take back the last message"],
-  ["fork", "", "Continue in a copy of this conversation"],
+  ["session", "", "Show current chat, agents and reported tokens"],
+  ["name", "<name>", "Name this conversation in /resume"],
+  ["hotkeys", "", "Open keyboard shortcuts"],
+  ["clone", "", "Copy the chat at its current position (/fork)"],
+  ["tree", "[chat_id]", "Choose a message to fork from"],
+  ["thinking", "[level]", "Set model effort or restore default"],
+  ["reload", "", "Reload settings, skills, agents and models"],
+  ["import", "<path>", "Open a NEXUS JSONL transcript as a new chat"],
+  ["fork", "[turn]", "Continue in a copy of this conversation"],
   ["logout", "[agent]", "Sign an agent out"],
   ["model", "", "Choose which model each agent and role uses"],
   ["plan", "[goal]", "Plan first, then approve"],
@@ -38,7 +46,7 @@ export const commands = [
   ["memory", "[add note]", "Read or write the shared project memory"],
   ["btw", "question", "Ask a side question without interrupting the work"],
   ["copy", "", "Copy what is on screen"],
-  ["export", "[run_id]", "Write a report of what each agent did"],
+  ["export", "[run_id] | chat [path]", "Save current chat as HTML or export a run"],
   ["mcp", "", "Share MCP servers between agents"],
   ["skills", "[search]", "Share skills between agents"],
   ["plugins", "[search]", "Share plugins between agents"],
@@ -51,6 +59,7 @@ export const commands = [
   ["theme", "[dark|light|mono]", "Change colours"],
   ["statusline", "", "Choose what the status line shows"],
   ["keymap", "", "Keyboard shortcuts and your own"],
+  ["voice", "[on|off]", "Dictate: hold Space and speak"],
   ["clear", "", "Drop the plan and start fresh"],
   ["new", "", "Same as /clear"],
   ["detach", "", "Leave this swarm running and reconnect later"],
@@ -144,6 +153,9 @@ export interface Page {
 }
 
 export interface Workspace extends ToolView {
+  /** What `/voice` is doing right now, and how far the model download is. */
+  voice?: import("./voice.ts").VoiceStatus;
+  voiceDownload?: number;
   queued: string[];
   accounts?: import("@nexus/adapters").Account[];
   runs?: (import("@nexus/core").PastRun | ReturnType<import("@nexus/storage").Store["chats"]>[number])[];

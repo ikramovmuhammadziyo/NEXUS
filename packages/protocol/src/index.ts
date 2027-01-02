@@ -124,9 +124,15 @@ export const Config = z.object({
   // Spec `4: configurable auto-allow rules for safe reads inside the
   // cooperative PermissionBroker (tool names or ACP tool kinds).
   permissions: z.object({ autoAllowTools: z.array(z.string()).default([]) }).optional(),
-  tui: z.object({ fullscreen: z.boolean().default(true), mouseClickExpand: z.boolean().default(false),
+  tui: z.object({ fullscreen: z.boolean().default(false), mouseClickExpand: z.boolean().default(false),
+    hideThinking: z.boolean().default(false),
+    quietStartup: z.boolean().default(false),
+    autocompleteRows: z.number().int().min(3).max(12).default(7),
+    wheelRows: z.number().int().min(1).max(10).default(3),
     toolDensity: z.enum(["compact", "balanced", "detailed"]).default("balanced") })
-    .default({ fullscreen: true, mouseClickExpand: false, toolDensity: "balanced" }),
+    .prefault({}),
+  // `/voice`: holding Space records, and a model on this computer writes the words down.
+  voice: z.boolean().default(false),
   theme: z.enum(["dark", "light", "mono"]).default("dark"),
   statusline: z.array(z.enum(["agents", "worktrees", "slots", "memory", "cpu", "usage", "context", "model", "cost", "branch"])).optional(),
   // The operator's own Ctrl+letter shortcuts for / commands. Ctrl+C and Ctrl+D keep their meaning.

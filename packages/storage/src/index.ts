@@ -46,6 +46,10 @@ export interface ChatMessage {
   usage?: ChatTokenUsage;
 }
 
+function serializeTurn(turn: ChatMessage) {
+  return JSON.stringify(turn, (_, value) => typeof value === "string" ? redact(value) : value);
+}
+
 export class Store {
   readonly db: DatabaseSync;
   readonly directory?: string;
@@ -69,9 +73,10 @@ export class Store {
   close() { this.db.close(); }
 
   chats(root: string, archived = false) {
-    return this.sql(`SELECT id runId,title goal,name,updated createdAt,archived FROM chats
+    return this.sql(`SELECT id runId,title goal,name,updated createdAt,archived,parent,fork_turn FROM chats
       WHERE root=? AND (archived=0 OR ?) ORDER BY updated DESC,rowid DESC`)
       .all(this.scope(root), Number(archived)).map((r) => ({
+        parent: r.parent ? String(r.parent) : undefined, forkTurn: r.parent ? Number(r.fork_turn) : undefined,
         runId: String(r.runId), goal: String(r.goal), name: r.name ? String(r.name) : undefined,
         createdAt: Number(r.createdAt), archived: !!r.archived, status: "CHAT" as const,
       }));
@@ -86,9 +91,23 @@ export class Store {
       });
   }
 
+  /** Create a copy in one transaction. Imported conversations have no local parent. */
+  copyChat(root: string, id: string, turns: ChatMessage[], parent?: string) {
+    if (!turns.length || turns.some(turn => turn.pending)) throw new Error("Expected a finished conversation");
+    const scope = this.scope(root);
+    this.transaction(() => {
+      if (parent && !this.sql("SELECT id FROM chats WHERE id=? AND root=?").get(parent, scope))
+        throw new Error("Parent chat unavailable for this project");
+      this.sql("INSERT INTO chats(id,root,title,updated,parent,fork_turn) VALUES (?,?,?,?,?,?)")
+        .run(id, scope, redact(turns[0].question).slice(0, 160), Date.now(), parent ?? null, parent ? turns.length : null);
+      const insert = this.sql("INSERT INTO turns(chat,body) VALUES (?,?)");
+      for (const turn of turns) insert.run(id, serializeTurn(turn));
+    });
+  }
+
   saveTurn(root: string, id: string, turn: ChatMessage, seq?: number) {
     const scope = this.scope(root);
-    const body = JSON.stringify(turn, (_, value) => typeof value === "string" ? redact(value) : value);
+    const body = serializeTurn(turn);
     return this.transaction(() => {
       if (seq === undefined) this.sql("INSERT OR IGNORE INTO chats(id,root,title,updated) VALUES (?,?,?,?)")
         .run(id, scope, redact(turn.question).slice(0, 160), Date.now());

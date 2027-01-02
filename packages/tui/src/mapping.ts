@@ -149,6 +149,19 @@ function cycleSetting(ui: Workspace, id: string, step: 1 | -1, apply: SettingsMe
       config.tui.fullscreen = !config.tui.fullscreen;
       notice = "TUI mode " + (config.tui.fullscreen ? "Fullscreen" : "Regular") + " · applies next launch";
       break;
+    case "hideThinking":
+    case "quietStartup":
+      config.tui[id] = !config.tui[id];
+      notice = (id === "hideThinking" ? "Hide thinking " : "Quiet startup ") + (config.tui[id] ? "On" : "Off");
+      break;
+    case "autocompleteRows":
+    case "wheelRows": {
+      const [min, max] = id === "wheelRows" ? [1, 10] : [3, 12];
+      const value = config.tui[id] + step;
+      config.tui[id] = value > max ? min : value < min ? max : value;
+      notice = (id === "wheelRows" ? "Wheel scroll rows " : "Autocomplete max items ") + config.tui[id];
+      break;
+    }
     case "density":
       config.tui.toolDensity = next(["balanced", "compact", "detailed"], config.tui.toolDensity) as Config["tui"]["toolDensity"];
       notice = "Tool call density " + config.tui.toolDensity;

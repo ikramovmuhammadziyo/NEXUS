@@ -11,11 +11,14 @@ import {
 import { useAccountDir, useKeyFile, discoverAgents } from "@nexus/adapters";
 import type { Config, Plan } from "@nexus/protocol";
 import { isTrusted, readConfig, redact, Store, trustFolder, usageCsv, writeConfig } from "@nexus/storage";
+import { desktopChat, desktopHistory } from "./chat.ts";
 import { interactiveEngine, serve } from "./session.ts";
 
 const USAGE = `NEXUS CLI v1.0  ·  Local Multi-Agent Orchestrator
 
   nexus                                  Open the terminal workspace
+  nexus chat --json --list             List project conversations and planner settings
+  nexus chat --json [--run id|latest]    Read a plan-mode prompt on stdin, or resume with empty stdin
   nexus interactive [--local] [--plan plan.json]
   nexus init [--yes]                     Discover and select agents
   nexus trust                            Allow agents to run in this folder (asked on first run)
@@ -106,15 +109,16 @@ async function main() {
     options: {
       yes: { type: "boolean", short: "y" }, "no-merge": { type: "boolean" }, json: { type: "boolean" },
       plan: { type: "string" }, help: { type: "boolean", short: "h" }, local: { type: "boolean" },
-      managed: { type: "boolean" }, run: { type: "string" }, version: { type: "boolean", short: "v" },
+      list: { type: "boolean" }, managed: { type: "boolean" }, run: { type: "string" }, version: { type: "boolean", short: "v" },
       csv: { type: "boolean" }, prune: { type: "boolean" }, as: { type: "string" },
     },
   });
   const [command = "interactive", ...args] = positionals;
   const goal = args.join(" ");
+  if (values.list && command !== "chat") throw new Error("Use --list with chat --json");
   if (values.version) { console.log("NEXUS CLI v1.0.0"); return; }
   if (values.help || command === "help" || (!tty && !positionals.length)) { console.log(USAGE); return; }
-  if (!["interactive", "init", "trust", "doctor", "usage", "memory", "goal", "serve", "attach", "merge", "retry", "approve", "status", "logs", "export"].includes(command)) {
+  if (!["chat", "interactive", "init", "trust", "doctor", "usage", "memory", "goal", "serve", "attach", "merge", "retry", "approve", "status", "logs", "export"].includes(command)) {
     console.error(USAGE);
     process.exitCode = 2;
     return;
@@ -159,7 +163,7 @@ async function main() {
       return;
     }
     // Nothing from the folder may run (agents, worktrees, hooks) before the operator trusts it.
-    const runsCode = ["interactive", "attach", "goal", "serve", "merge", "retry", "approve"].includes(command)
+    const runsCode = ["chat", "interactive", "attach", "goal", "serve", "merge", "retry", "approve"].includes(command)
       || (command === "init" && tty && !values.yes);
     if (runsCode && !isTrusted(dataDir, root)) {
       if (!tty || asJson) throw new Error(`this folder is not trusted yet: ${root}\nRun nexus here once, or nexus trust.`);
@@ -169,6 +173,14 @@ async function main() {
         return console.error("nexus: folder not trusted; nothing was run.");
       }
       trustFolder(dataDir, root);
+    }
+    if (command === "chat") {
+      if (values.list) {
+        if (!asJson || values.run !== undefined || args.length) throw new Error("Use nexus chat --json --list");
+        return json(desktopHistory(store, root, config));
+      }
+      if (!asJson || tty || args.length) throw new Error("Use nexus chat --json [--run id|latest] with piped input");
+      return json(await desktopChat(store, root, config, values.run, process.stdin));
     }
     const warnings = branch && isTrusted(dataDir, root) ? await reconcile(store, root) : [];
     if (command === "serve") return await serve(store, root, dataDir, !!values.managed);
