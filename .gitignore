@@ -15,6 +15,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+docs/plans
 
 # logs / coverage
 *.log
